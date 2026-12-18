@@ -182,6 +182,21 @@ function renderRegistrationCard({
         </button>
 
         ${
+          !connected
+            ? `
+            <div class="mobile-offline-escape">
+              <button type="button" class="btn btn-ghost btn-sm btn-block" data-action="retry-host-connect">
+                🔄 Försök ansluta till rum ${esc(roomCode)} igen
+              </button>
+              <button type="button" class="btn btn-secondary btn-lg btn-block" data-action="switch-to-solo">
+                🕹️ Spela 1-spelarläge på mobilen istället →
+              </button>
+            </div>
+          `
+            : ""
+        }
+
+        ${
           isUpdate
             ? `<button type="button" class="btn btn-ghost btn-block" data-action="cancel-edit-profile">Avbryt</button>`
             : ""

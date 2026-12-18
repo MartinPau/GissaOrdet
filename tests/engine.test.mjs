@@ -243,3 +243,48 @@ test("QR-kod och SVG-associationsgraf renderas korrekt", async () => {
   });
   assert.ok(radarRevealed.includes(">KRONA<"), "Ska avslöja KRONA i mitten vid turens slut");
 });
+
+import { unlockVaultWithPassword } from "../js/vault.js";
+import { renderPasswordGateScreen, renderSoloScreen } from "../js/soloView.js";
+
+test("Krypterat valv nekar fel lösenord och renderar lås- och 1-spelarvyer", async () => {
+  await assert.rejects(() => unlockVaultWithPassword("felLosenord123"));
+  await assert.rejects(() => unlockVaultWithPassword(""));
+
+  const gateHtml = renderPasswordGateScreen({});
+  assert.ok(gateHtml.includes("Lås upp spelet"));
+
+  const soloHtml = renderSoloScreen({
+    tab: "GUESSER",
+    threshold: 90,
+    score: 6,
+    busy: false,
+    error: null,
+    guesser: {
+      hiddenWord: "krona",
+      stage: 1,
+      clues: [],
+      wrongGuesses: [],
+      finished: false,
+      won: false,
+      earnedPts: 0
+    },
+    questioner: {
+      envelope: ["krona", "bank", "mål", "våg", "lås"],
+      selectedWord: null,
+      stage: 1,
+      maxAttempts: 10,
+      lockedClues: [],
+      currentAttempts: [],
+      botHistory: [],
+      feedback: null,
+      finished: false,
+      survivedAll: false,
+      crackedBy: null,
+      earnedPts: 0
+    },
+    lab: { targetWord: "krona", items: [] }
+  });
+  assert.ok(soloHtml.includes("1 SPELARE"));
+  assert.ok(soloHtml.includes("Gissa Ordet (mot AI)"));
+});

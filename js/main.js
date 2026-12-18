@@ -1,6 +1,10 @@
 /**
  * Huvudkontroller för Gissa Ordet.
- * Avgör automatiskt om enheten är Värddator (Host) eller Mobilspelare (via `?room=KOD`).
+ *
+ * 1. Låser hela spelet och den krypterade API-nyckeln bakom lösenordsspärren (`vault.js`).
+ * 2. Erbjuder både:
+ *    - 1-spelarläge (Gissa Ordet mot AI, Göm ett Ord mot AI, samt Fritt AI-Lab – direkt på mobil eller dator!)
+ *    - Flerspelarläge (Dator som storskärm med QR-kod + Mobiler som handkontroller över WebRTC/PeerJS).
  */
 
 import {
@@ -22,11 +26,34 @@ import {
   advanceAfterTurnReveal,
   buildPlayerViewState
 } from "./game.js";
-import { evaluateClueWithDecision2, testDecision2ApiKey } from "./decisions.js";
+import {
+  evaluateClueWithDecision2,
+  testDecision2ApiKey,
+  generateSoloAiClue,
+  generateSoloAiGuesses,
+  SOLO_CURATED_CLUES
+} from "./decisions.js";
+import {
+  SWEDISH_HIDDEN_WORDS,
+  dealWordEnvelopes,
+  isCorrectSwedishGuess,
+  normalizeSwedishWord
+} from "./words.js";
 import { HostTransport, PlayerTransport, generateRoomCode } from "./network.js";
 import { generateQrSvg } from "./qr.js";
 import { renderHostScreen, formatRemainingSeconds } from "./hostView.js";
 import { renderPlayerScreen, QUICK_EMOJIS } from "./playerView.js";
+import {
+  renderPasswordGateScreen,
+  renderModeLauncherScreen,
+  renderSoloScreen
+} from "./soloView.js";
+import {
+  unlockVaultWithPassword,
+  getSessionUnlockedApiKey,
+  saveSessionUnlockedApiKey,
+  lockSessionVault
+} from "./vault.js";
 import {
   SelfieCameraController,
   resizeImageFileToAvatar,
@@ -35,7 +62,6 @@ import {
 import { sound } from "./sound.js";
 
 const STORAGE_KEYS = {
-  API_KEY: "gissaordet_gemini_api_key",
   HOST_ROOM: "gissaordet_host_room_code",
   PLAYER_ID: "gissaordet_player_id",
   PLAYER_NAME: "gissaordet_player_name",
@@ -43,9 +69,19 @@ const STORAGE_KEYS = {
 };
 
 const appEl = document.getElementById("app");
+let activeCleanup = null;
+
+function setActiveCleanup(fn) {
+  if (activeCleanup) {
+    try {
+      activeCleanup();
+    } catch (_e) {}
+  }
+  activeCleanup = fn;
+}
 
 /**
- * Bevarar fokus och inmatad text om DOM:en renderas om medan någon skriver i ett fält.
+ * Bevarar fokus och inmatad text om DOM:en renderas om medan någon skriver.
  */
 function renderPreservingInputs(container, html) {
   const active = document.activeElement;
@@ -65,11 +101,10 @@ function renderPreservingInputs(container, html) {
     } catch (_e) {}
   }
 
-  // Spara osparade textvärden i synliga inputs
   const draftValues = new Map();
   container.querySelectorAll("input[type='text'], input[type='password']").forEach((inp) => {
     const key = inp.id ? `#${inp.id}` : inp.name ? `[name="${inp.name}"]` : null;
-    if (key && inp.id !== "host-api-key-input") {
+    if (key && inp.id !== "host-api-key-input" && inp.id !== "vault-password-input") {
       draftValues.set(key, inp.value);
     }
   });
@@ -97,26 +132,529 @@ function renderPreservingInputs(container, html) {
 }
 
 // ============================================================================
-// HOST CONTROLLER (Datorskärmen / Storskärmen)
+// 1. LÖSENORDSSPÄRR & START-ROUTING
 // ============================================================================
-async function bootHostApp() {
-  let roomCode = sessionStorage.getItem(STORAGE_KEYS.HOST_ROOM);
-  if (!roomCode) {
-    roomCode = generateRoomCode(5);
-    sessionStorage.setItem(STORAGE_KEYS.HOST_ROOM, roomCode);
+function bootGateOrRoute() {
+  const unlockedKey = getSessionUnlockedApiKey();
+  if (!unlockedKey) {
+    mountPasswordGate();
+    return;
   }
+  routeUnlockedSession(unlockedKey);
+}
+
+function mountPasswordGate(initialError = null) {
+  let errorText = initialError;
+  let unlocking = false;
+
+  const render = () => {
+    appEl.innerHTML = renderPasswordGateScreen({ errorText, unlocking });
+    const inp = document.getElementById("vault-password-input");
+    if (inp) inp.focus();
+  };
+
+  const onSubmit = async (ev) => {
+    const form = ev.target.closest("[data-form='unlock-vault']");
+    if (!form) return;
+    ev.preventDefault();
+    const pwd = String(new FormData(form).get("password") || "");
+    unlocking = true;
+    errorText = null;
+    render();
+
+    try {
+      const apiKey = await unlockVaultWithPassword(pwd);
+      saveSessionUnlockedApiKey(apiKey);
+      routeUnlockedSession(apiKey);
+    } catch (err) {
+      unlocking = false;
+      errorText = err?.message || "Fel lösenord.";
+      render();
+    }
+  };
+
+  appEl.addEventListener("submit", onSubmit);
+  setActiveCleanup(() => {
+    appEl.removeEventListener("submit", onSubmit);
+  });
+  render();
+}
+
+function lockAndReturnToGate() {
+  lockSessionVault();
+  const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+  window.history.replaceState({}, "", cleanUrl);
+  mountPasswordGate();
+}
+
+function routeUnlockedSession(apiKey) {
+  const params = new URLSearchParams(window.location.search);
+  const modeParam = (params.get("mode") || "").toLowerCase();
+  const roomParam = (params.get("room") || "").trim().toUpperCase();
+  const simParam = params.get("sim") || null;
+
+  if (modeParam === "solo") {
+    bootSoloApp(apiKey);
+    return;
+  }
+  if (roomParam) {
+    bootPlayerApp(apiKey, roomParam, simParam);
+    return;
+  }
+
+  // Om man öppnar huvudsidan på en mobil skärm utan QR-kod -> visa tydlig lägesväljare med 1-spelarläge överst!
+  const isMobileViewport = window.innerWidth <= 820;
+  if (isMobileViewport && modeParam !== "host") {
+    mountModeLauncher(apiKey);
+    return;
+  }
+
+  bootHostApp(apiKey);
+}
+
+function mountModeLauncher(apiKey) {
+  appEl.innerHTML = renderModeLauncherScreen();
+
+  const onClick = (ev) => {
+    const btn = ev.target.closest("[data-action]");
+    if (!btn) return;
+    const act = btn.dataset.action;
+    if (act === "launch-solo") {
+      window.history.replaceState({}, "", "?mode=solo");
+      bootSoloApp(apiKey);
+    } else if (act === "launch-host") {
+      window.history.replaceState({}, "", "?mode=host");
+      bootHostApp(apiKey);
+    } else if (act === "lock-vault") {
+      lockAndReturnToGate();
+    }
+  };
+
+  const onSubmit = (ev) => {
+    const form = ev.target.closest("[data-form='join-room-code']");
+    if (!form) return;
+    ev.preventDefault();
+    const code = String(new FormData(form).get("roomCode") || "")
+      .trim()
+      .toUpperCase();
+    if (!code) return;
+    window.history.replaceState({}, "", `?room=${encodeURIComponent(code)}`);
+    bootPlayerApp(apiKey, code, null);
+  };
+
+  appEl.addEventListener("click", onClick);
+  appEl.addEventListener("submit", onSubmit);
+  setActiveCleanup(() => {
+    appEl.removeEventListener("click", onClick);
+    appEl.removeEventListener("submit", onSubmit);
+  });
+}
+
+// ============================================================================
+// 2. KOMPLETT 1-SPELARLÄGE (SOLO CONTROLLER – MOBIL & DATOR)
+// ============================================================================
+function bootSoloApp(apiKey) {
+  const curatedWords = Object.keys(SOLO_CURATED_CLUES);
+  const usedGuesserWords = new Set();
+
+  function pickNextGuesserHiddenWord() {
+    const pool = [
+      ...curatedWords.filter((w) => !usedGuesserWords.has(w)),
+      ...SWEDISH_HIDDEN_WORDS.filter((w) => !usedGuesserWords.has(w))
+    ];
+    const word = pool[Math.floor(Math.random() * Math.min(pool.length, 24))] || "krona";
+    usedGuesserWords.add(word);
+    return word;
+  }
+
+  const solo = {
+    tab: "GUESSER", // "GUESSER" | "QUESTIONER" | "LAB"
+    threshold: 90,
+    score: 0,
+    busy: false,
+    error: null,
+    guesser: {
+      hiddenWord: "",
+      stage: 1,
+      clues: [],
+      wrongGuesses: [],
+      finished: false,
+      won: false,
+      earnedPts: 0
+    },
+    questioner: {
+      envelope: dealWordEnvelopes(["solo"], 5).solo,
+      selectedWord: null,
+      stage: 1,
+      maxAttempts: 10,
+      lockedClues: [],
+      currentAttempts: [],
+      botHistory: [],
+      feedback: null,
+      finished: false,
+      survivedAll: false,
+      crackedBy: null,
+      earnedPts: 0
+    },
+    lab: {
+      targetWord: "krona",
+      items: []
+    }
+  };
+
+  function render() {
+    renderPreservingInputs(appEl, renderSoloScreen(solo));
+  }
+
+  async function startNewGuesserRound() {
+    solo.error = null;
+    solo.guesser = {
+      hiddenWord: pickNextGuesserHiddenWord(),
+      stage: 1,
+      clues: [],
+      wrongGuesses: [],
+      finished: false,
+      won: false,
+      earnedPts: 0
+    };
+    await loadAiClueForStage(1);
+  }
+
+  async function loadAiClueForStage(stageNum) {
+    solo.busy = true;
+    solo.guesser.stage = stageNum;
+    render();
+    try {
+      const used = solo.guesser.clues.map((c) => c.clueWord);
+      const evalRes = await generateSoloAiClue({
+        apiKey,
+        hiddenWord: solo.guesser.hiddenWord,
+        stage: stageNum,
+        usedClues: used,
+        demoMode: false
+      });
+      solo.busy = false;
+      if (evalRes.valid) {
+        solo.guesser.clues.push({
+          stage: stageNum,
+          clueWord: evalRes.clueWord,
+          similarity: evalRes.similarity,
+          criteria: evalRes.criteria,
+          color: evalRes.color
+        });
+        sound.playClueLocked();
+      } else {
+        solo.error = evalRes.reason || "Kunde inte generera ledtråd.";
+      }
+    } catch (err) {
+      solo.busy = false;
+      solo.error = err?.message || "Fel vid anrop till Gemini Decision 2.";
+    }
+    render();
+  }
+
+  function resetQuestionerRound() {
+    solo.questioner = {
+      envelope: dealWordEnvelopes(["solo"], 5).solo,
+      selectedWord: null,
+      stage: 1,
+      maxAttempts: 10,
+      lockedClues: [],
+      currentAttempts: [],
+      botHistory: [],
+      feedback: null,
+      finished: false,
+      survivedAll: false,
+      crackedBy: null,
+      earnedPts: 0
+    };
+    render();
+  }
+
+  const onClick = async (ev) => {
+    const btn = ev.target.closest("[data-action]");
+    if (!btn) return;
+    const action = btn.dataset.action;
+
+    if (action === "lock-vault") {
+      lockAndReturnToGate();
+      return;
+    }
+    if (action === "switch-to-host") {
+      window.history.replaceState({}, "", "?mode=host");
+      bootHostApp(apiKey);
+      return;
+    }
+    if (action === "solo-clear-error") {
+      solo.error = null;
+      render();
+      return;
+    }
+    if (action === "solo-tab") {
+      solo.tab = btn.dataset.tab;
+      solo.error = null;
+      render();
+      return;
+    }
+    if (action === "solo-new-guesser-word") {
+      await startNewGuesserRound();
+      return;
+    }
+    if (action === "solo-next-ai-clue") {
+      if (solo.guesser.stage < 3 && !solo.busy) {
+        await loadAiClueForStage(solo.guesser.stage + 1);
+      }
+      return;
+    }
+    if (action === "solo-give-up-word") {
+      solo.guesser.finished = true;
+      solo.guesser.won = false;
+      render();
+      return;
+    }
+    if (action === "solo-pick-word") {
+      solo.questioner.selectedWord = btn.dataset.word;
+      solo.questioner.feedback = null;
+      render();
+      return;
+    }
+    if (action === "solo-reroll-envelope") {
+      resetQuestionerRound();
+      return;
+    }
+    if (action === "solo-lab-clear") {
+      solo.lab.items = [];
+      render();
+    }
+  };
+
+  const onSubmit = async (ev) => {
+    const form = ev.target.closest("[data-form]");
+    if (!form) return;
+    ev.preventDefault();
+    const formName = form.dataset.form;
+    const fd = new FormData(form);
+
+    // A) Gissa på AI:ns gömda ord
+    if (formName === "solo-submit-guess") {
+      const guess = String(fd.get("guess") || "").trim();
+      if (!guess || solo.guesser.finished) return;
+      form.reset();
+
+      if (isCorrectSwedishGuess(guess, solo.guesser.hiddenWord)) {
+        const ptsMap = { 1: 6, 2: 3, 3: 1 };
+        const pts = ptsMap[solo.guesser.stage] || 1;
+        solo.score += pts;
+        solo.guesser.won = true;
+        solo.guesser.earnedPts = pts;
+        solo.guesser.finished = true;
+        sound.playCorrectSolve();
+        render();
+        return;
+      }
+
+      sound.playClueRejected();
+      solo.guesser.wrongGuesses.push(guess);
+      if (solo.guesser.stage < 3) {
+        await loadAiClueForStage(solo.guesser.stage + 1);
+      } else {
+        solo.guesser.finished = true;
+        solo.guesser.won = false;
+        render();
+      }
+      return;
+    }
+
+    // B) Spela som Ordgivare mot 90%-gränsen & AI-gissare
+    if (formName === "solo-submit-clue") {
+      const clueWord = String(fd.get("clueWord") || "").trim();
+      const q = solo.questioner;
+      if (!clueWord || !q.selectedWord || solo.busy) return;
+
+      const normClue = normalizeSwedishWord(clueWord);
+      if (q.lockedClues.some((c) => normalizeSwedishWord(c.clueWord) === normClue)) {
+        q.feedback = { type: "error", text: `"${clueWord}" har redan låsts i ett tidigare steg.` };
+        render();
+        return;
+      }
+
+      solo.busy = true;
+      q.feedback = null;
+      form.reset();
+      render();
+
+      try {
+        const evalRes = await evaluateClueWithDecision2({
+          apiKey,
+          hiddenWord: q.selectedWord,
+          clueWord,
+          demoMode: false
+        });
+
+        if (!evalRes.valid) {
+          solo.busy = false;
+          q.feedback = { type: "error", text: evalRes.reason };
+          render();
+          return;
+        }
+
+        const attempt = {
+          attemptNumber: q.currentAttempts.length + 1,
+          clueWord: evalRes.clueWord,
+          similarity: evalRes.similarity,
+          criteria: evalRes.criteria,
+          color: evalRes.color
+        };
+        q.currentAttempts.push(attempt);
+
+        const reachedThreshold = evalRes.similarity >= solo.threshold;
+        const hitCap = q.currentAttempts.length >= q.maxAttempts;
+
+        if (!reachedThreshold && !hitCap) {
+          solo.busy = false;
+          sound.playClueRejected();
+          q.feedback = {
+            type: "error",
+            text: `"${evalRes.clueWord}" fick ${evalRes.similarity.toFixed(1)} % (krävs ${solo.threshold} %). Bubblan visas som streckat försök på grafen!`
+          };
+          render();
+          return;
+        }
+
+        // Lås in ledtråden (antingen >= 90 % eller bästa av 10 försök) och låt AI-Sofia & AI-Viktor gissa!
+        const chosen = reachedThreshold
+          ? attempt
+          : [...q.currentAttempts].sort((a, b) => b.similarity - a.similarity)[0];
+
+        const locked = {
+          stage: q.stage,
+          clueWord: chosen.clueWord,
+          similarity: chosen.similarity,
+          criteria: chosen.criteria,
+          color: chosen.color
+        };
+        q.lockedClues.push(locked);
+        sound.playClueLocked();
+        render();
+
+        const prevBotGuesses = q.botHistory.flatMap((h) => h.guesses.map((g) => g.guess));
+        const botGuesses = await generateSoloAiGuesses({
+          apiKey,
+          lockedClues: q.lockedClues,
+          previousGuesses: prevBotGuesses,
+          demoMode: false
+        });
+
+        solo.busy = false;
+        let cracker = null;
+        const evaluatedBots = botGuesses.map((bg) => {
+          const correct = isCorrectSwedishGuess(bg.guess, q.selectedWord);
+          if (correct && !cracker) cracker = bg.botName;
+          return { ...bg, correct };
+        });
+
+        q.botHistory.push({
+          stage: q.stage,
+          clue: locked,
+          guesses: evaluatedBots
+        });
+
+        if (cracker) {
+          q.crackedBy = cracker;
+          q.finished = true;
+          sound.playClueRejected();
+        } else {
+          const survivePts = q.stage; // +1, +2, +3
+          q.earnedPts += survivePts;
+          solo.score += survivePts;
+          if (q.stage >= 3) {
+            q.survivedAll = true;
+            q.finished = true;
+            sound.playCorrectSolve();
+          } else {
+            q.stage += 1;
+            q.currentAttempts = [];
+            q.feedback = {
+              type: "info",
+              text: `Snyggt! Båda AI-spelarna gissade fel (+${survivePts} p). Dags för Steg ${q.stage}!`
+            };
+            sound.playStageSurvive();
+          }
+        }
+      } catch (err) {
+        solo.busy = false;
+        solo.error = err?.message || "Fel vid anrop till Gemini Decision 2.";
+      }
+      render();
+      return;
+    }
+
+    // C) Fritt AI-Lab
+    if (formName === "solo-lab-test") {
+      const targetWord = String(fd.get("targetWord") || "").trim();
+      const clueWord = String(fd.get("clueWord") || "").trim();
+      if (!targetWord || !clueWord || solo.busy) return;
+
+      if (normalizeSwedishWord(targetWord) !== normalizeSwedishWord(solo.lab.targetWord)) {
+        solo.lab.targetWord = targetWord;
+        solo.lab.items = [];
+      }
+
+      solo.busy = true;
+      solo.error = null;
+      const clueInp = form.querySelector("[name='clueWord']");
+      if (clueInp) clueInp.value = "";
+      render();
+
+      try {
+        const evalRes = await evaluateClueWithDecision2({
+          apiKey,
+          hiddenWord: targetWord,
+          clueWord,
+          demoMode: false
+        });
+        solo.busy = false;
+        if (!evalRes.valid) {
+          solo.error = evalRes.reason;
+        } else {
+          solo.lab.items.push(evalRes);
+          sound.playClueLocked();
+        }
+      } catch (err) {
+        solo.busy = false;
+        solo.error = err?.message || "Fel vid anrop till Gemini Decision 2.";
+      }
+      render();
+    }
+  };
+
+  appEl.addEventListener("click", onClick);
+  appEl.addEventListener("submit", onSubmit);
+  setActiveCleanup(() => {
+    appEl.removeEventListener("click", onClick);
+    appEl.removeEventListener("submit", onSubmit);
+  });
+
+  startNewGuesserRound();
+}
+
+// ============================================================================
+// 3. HOST CONTROLLER (Datorskärmen / Storskärmen för Flerspelare)
+// ============================================================================
+async function bootHostApp(initialApiKey) {
+  let roomCode = generateRoomCode(5);
+  sessionStorage.setItem(STORAGE_KEYS.HOST_ROOM, roomCode);
 
   const state = createInitialGameState(roomCode);
-  let apiKey = localStorage.getItem(STORAGE_KEYS.API_KEY) || "";
-  if (!apiKey) {
-    // Om ingen API-nyckel är inlagd ännu, håll demoläge lättillgängligt men ej påtvingat
-    state.settings.demoMode = false;
-  }
+  let apiKey = initialApiKey || "";
 
-  const baseUrl = `${window.location.origin}${window.location.pathname}`;
-  const joinUrl = `${baseUrl}?room=${encodeURIComponent(roomCode)}`;
+  const getJoinUrl = () => {
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    return `${baseUrl}?room=${encodeURIComponent(state.roomCode)}`;
+  };
+
   let qrSvg = "";
-  let apiStatusText = apiKey ? "Sparad API-nyckel laddad lokalt." : "";
+  let apiStatusText = apiKey ? "✓ Krypterad Gemini Decision 2-nyckel upplåst och redo." : "";
   let networkStatusText = "Startar rum...";
   let isAnalyzing = false;
   let hostError = null;
@@ -127,13 +665,19 @@ async function bootHostApp() {
       networkStatusText = st.message || "Realtidssynk aktiv";
       renderHost();
     },
+    onRoomCodeRotated: async (newCode) => {
+      state.roomCode = newCode;
+      sessionStorage.setItem(STORAGE_KEYS.HOST_ROOM, newCode);
+      qrSvg = await generateQrSvg(getJoinUrl());
+      renderHost();
+    },
     onPlayerMessage: (playerId, msg) => handlePlayerMessage(playerId, msg)
   });
 
   function renderHost() {
     const html = renderHostScreen({
       state,
-      joinUrl,
+      joinUrl: getJoinUrl(),
       qrSvg,
       apiKeyPresent: Boolean(apiKey),
       apiStatusText,
@@ -193,7 +737,6 @@ async function bootHostApp() {
           return;
         }
         sound.playTick();
-        // Om alla spelare har valt sitt ord -> starta första turen automatiskt efter 900 ms!
         renderHost();
         syncAllPlayers();
         if (res.allReady && state.phase === PHASES.WORD_SELECTION) {
@@ -367,13 +910,21 @@ async function bootHostApp() {
     syncAllPlayers();
   }
 
-  // Event-delegering för Host-knappar & formulär
-  appEl.addEventListener("click", async (ev) => {
+  const onClick = async (ev) => {
     const btn = ev.target.closest("[data-action]");
     if (!btn) return;
     const action = btn.dataset.action;
 
     switch (action) {
+      case "lock-vault":
+        lockAndReturnToGate();
+        break;
+
+      case "open-solo-mode":
+        window.history.replaceState({}, "", "?mode=solo");
+        bootSoloApp(apiKey);
+        break;
+
       case "toggle-mute":
         sound.muted = !sound.muted;
         renderHost();
@@ -385,43 +936,26 @@ async function bootHostApp() {
         break;
 
       case "open-local-player":
-        window.open(`${joinUrl}&sim=${Math.random().toString(36).slice(2, 6)}`, "_blank");
+        window.open(`${getJoinUrl()}&sim=${Math.random().toString(36).slice(2, 6)}`, "_blank");
         break;
 
       case "copy-join-url":
         try {
-          await navigator.clipboard.writeText(joinUrl);
+          await navigator.clipboard.writeText(getJoinUrl());
           apiStatusText = "Anslutningslänken kopierades till urklipp!";
           renderHost();
         } catch (_e) {}
         break;
-
-      case "save-api-key": {
-        const inp = document.getElementById("host-api-key-input");
-        const val = (inp?.value || "").trim();
-        if (val && !val.startsWith("••••")) {
-          apiKey = val;
-          localStorage.setItem(STORAGE_KEYS.API_KEY, apiKey);
-          state.settings.demoMode = false;
-          apiStatusText = "✓ API-nyckel sparad lokalt på datorn.";
-        } else if (!val) {
-          apiKey = "";
-          localStorage.removeItem(STORAGE_KEYS.API_KEY);
-          apiStatusText = "API-nyckel rensad.";
-        }
-        renderHost();
-        break;
-      }
 
       case "test-api-key": {
         const inp = document.getElementById("host-api-key-input");
         const val = (inp?.value || "").trim();
         if (val && !val.startsWith("••••")) {
           apiKey = val;
-          localStorage.setItem(STORAGE_KEYS.API_KEY, apiKey);
+          saveSessionUnlockedApiKey(apiKey);
         }
         if (!apiKey) {
-          apiStatusText = "Skriv in din Gemini API-nyckel först.";
+          apiStatusText = "Ingen aktiv API-nyckel hittades.";
           renderHost();
           break;
         }
@@ -429,7 +963,7 @@ async function bootHostApp() {
         renderHost();
         try {
           const check = await testDecision2ApiKey(apiKey);
-          apiStatusText = `✓ Gemini Decision 2 redo! (${check.latencyMs} ms — träd→rot = ${check.sample.similarity}%)`;
+          apiStatusText = `✓ Gemini Decision 2 svarade på ${check.latencyMs} ms! (träd→rot = ${check.sample.similarity}%)`;
           state.settings.demoMode = false;
         } catch (err) {
           apiStatusText = `✕ Fel: ${err?.message || "Kunde inte nå API:et"}`;
@@ -438,12 +972,11 @@ async function bootHostApp() {
         break;
       }
 
-      case "remove-player": {
+      case "remove-player":
         removePlayerInLobby(state, btn.dataset.playerId);
         renderHost();
         syncAllPlayers();
         break;
-      }
 
       case "start-sandbox":
         startSandboxPhase(state);
@@ -519,9 +1052,9 @@ async function bootHostApp() {
         syncAllPlayers();
         break;
     }
-  });
+  };
 
-  appEl.addEventListener("change", (ev) => {
+  const onChange = (ev) => {
     const el = ev.target.closest("[data-setting]");
     if (!el) return;
     const key = el.dataset.setting;
@@ -532,9 +1065,9 @@ async function bootHostApp() {
     }
     renderHost();
     syncAllPlayers();
-  });
+  };
 
-  appEl.addEventListener("submit", async (ev) => {
+  const onSubmit = async (ev) => {
     const form = ev.target.closest("[data-form]");
     if (!form) return;
     ev.preventDefault();
@@ -574,10 +1107,9 @@ async function bootHostApp() {
       }
       renderHost();
     }
-  });
+  };
 
-  // Lättviktig nedräkningstimer (var 250 ms) som INTE förstör fokus i inputs!
-  setInterval(() => {
+  const timerId = setInterval(() => {
     if (!state.phaseDeadline) return;
     const timerEl = appEl.querySelector(".timer-value");
     if (timerEl) {
@@ -609,17 +1141,27 @@ async function bootHostApp() {
     }
   }, 250);
 
-  // Initiera QR-kod & nätverk
+  appEl.addEventListener("click", onClick);
+  appEl.addEventListener("change", onChange);
+  appEl.addEventListener("submit", onSubmit);
+  setActiveCleanup(() => {
+    clearInterval(timerId);
+    transport.destroy();
+    appEl.removeEventListener("click", onClick);
+    appEl.removeEventListener("change", onChange);
+    appEl.removeEventListener("submit", onSubmit);
+  });
+
   renderHost();
-  qrSvg = await generateQrSvg(joinUrl);
+  qrSvg = await generateQrSvg(getJoinUrl());
   renderHost();
   await transport.start();
 }
 
 // ============================================================================
-// PLAYER CONTROLLER (Spelarens mobil efter QR-skanning)
+// 4. PLAYER CONTROLLER (Spelarens mobil efter QR-skanning)
 // ============================================================================
-async function bootPlayerApp(roomCode, simSlot = null) {
+async function bootPlayerApp(apiKey, roomCode, simSlot = null) {
   const storageSuffix = simSlot ? `_${simSlot}` : "";
   let playerId = localStorage.getItem(STORAGE_KEYS.PLAYER_ID + storageSuffix);
   if (!playerId) {
@@ -650,7 +1192,12 @@ async function bootPlayerApp(roomCode, simSlot = null) {
 
   const transport = new PlayerTransport(roomCode, playerId, {
     onConnectionChange: (st) => {
-      connected = st.connected;
+      connected = Boolean(st.connected);
+      if (st.error && !connected) {
+        playerFeedback = { type: "error", text: st.error };
+      } else if (connected && playerFeedback?.text?.includes("Hittar ingen aktiv dator")) {
+        playerFeedback = null;
+      }
       renderMobile();
     },
     onHostMessage: (msg) => {
@@ -702,15 +1249,11 @@ async function bootPlayerApp(roomCode, simSlot = null) {
       localDeadline = null;
       return;
     }
-    // Justera för eventuell klockskillnad mellan dator och mobil
     const skew = vs.serverNow ? Date.now() - vs.serverNow : 0;
     localDeadline = vs.phaseDeadline + skew;
   }
 
   function renderMobile() {
-    if (cameraOpen) {
-      // Rendera bara om videon inte redan är monterad och aktiv
-    }
     const html = renderPlayerScreen({
       roomCode,
       connected,
@@ -737,12 +1280,24 @@ async function bootPlayerApp(roomCode, simSlot = null) {
     }
   }
 
-  appEl.addEventListener("click", async (ev) => {
+  const onClick = async (ev) => {
     const btn = ev.target.closest("[data-action]");
     if (!btn) return;
     const action = btn.dataset.action;
 
     switch (action) {
+      case "retry-host-connect":
+        playerFeedback = { type: "info", text: `Söker efter rum ${roomCode}...` };
+        renderMobile();
+        transport.retryNow();
+        break;
+
+      case "switch-to-solo":
+        camera.stop();
+        window.history.replaceState({}, "", "?mode=solo");
+        bootSoloApp(apiKey);
+        break;
+
       case "dismiss-feedback":
         playerFeedback = null;
         renderMobile();
@@ -831,9 +1386,9 @@ async function bootPlayerApp(roomCode, simSlot = null) {
         transport.send({ type: "SPEND_TOKEN" });
         break;
     }
-  });
+  };
 
-  appEl.addEventListener("change", async (ev) => {
+  const onChange = async (ev) => {
     if (ev.target.id === "selfie-file-input") {
       const nameInp = document.getElementById("player-name-input");
       if (nameInp) draftName = nameInp.value;
@@ -850,9 +1405,9 @@ async function bootPlayerApp(roomCode, simSlot = null) {
         renderMobile();
       }
     }
-  });
+  };
 
-  appEl.addEventListener("submit", (ev) => {
+  const onSubmit = (ev) => {
     const form = ev.target.closest("[data-form]");
     if (!form) return;
     ev.preventDefault();
@@ -901,10 +1456,9 @@ async function bootPlayerApp(roomCode, simSlot = null) {
       renderMobile();
       transport.send({ type: "SUBMIT_GUESS", guesses });
     }
-  });
+  };
 
-  // Lättviktig mobil timer-uppdatering som inte saboterar tangentbordsinmatning
-  setInterval(() => {
+  const timerId = setInterval(() => {
     if (!localDeadline) return;
     const tEl = appEl.querySelector("[data-timer-text]");
     if (tEl) {
@@ -913,19 +1467,21 @@ async function bootPlayerApp(roomCode, simSlot = null) {
     }
   }, 250);
 
+  appEl.addEventListener("click", onClick);
+  appEl.addEventListener("change", onChange);
+  appEl.addEventListener("submit", onSubmit);
+  setActiveCleanup(() => {
+    clearInterval(timerId);
+    camera.stop();
+    transport.destroy();
+    appEl.removeEventListener("click", onClick);
+    appEl.removeEventListener("change", onChange);
+    appEl.removeEventListener("submit", onSubmit);
+  });
+
   renderMobile();
   await transport.start();
 }
 
-// ============================================================================
-// BOOTSTRAP & URL ROUTING
-// ============================================================================
-const params = new URLSearchParams(window.location.search);
-const roomParam = (params.get("room") || "").trim().toUpperCase();
-const simParam = params.get("sim") || null;
-
-if (roomParam) {
-  bootPlayerApp(roomParam, simParam);
-} else {
-  bootHostApp();
-}
+// Starta spelet via lösenordslåset!
+bootGateOrRoute();

@@ -1639,3 +1639,150 @@ select:focus {
   from { opacity: 0; transform: scale(0.88); }
   to   { opacity: 1; transform: scale(1); }
 }
+
+
+/* =========================================================================
+   LÖSENORDSSPÄRR, LÄGESVÄLJARE & 1-SPELARLÄGE (SOLO MODE)
+   ========================================================================= */
+.gate-shell {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.2rem;
+}
+
+.gate-card {
+  width: 100%;
+  max-width: 430px;
+  text-align: center;
+  padding: 2.1rem 1.75rem;
+}
+
+.gate-emblem {
+  width: 68px;
+  height: 68px;
+  margin: 0 auto 1rem;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #4f46e5, #0f172a);
+  border: 3px solid var(--accent-gold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.1rem;
+  font-weight: 900;
+  color: #fff;
+  box-shadow: 0 0 26px rgba(250, 204, 21, 0.28);
+}
+
+.gate-card h1 {
+  font-size: 1.55rem;
+  margin-bottom: 0.45rem;
+  letter-spacing: 0.06em;
+}
+
+.gate-desc {
+  color: #cbd5e1;
+  font-size: 0.9rem;
+  line-height: 1.48;
+  margin-bottom: 1.35rem;
+}
+
+.gate-form {
+  text-align: left;
+}
+
+.launcher-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.join-code-inline-form {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.mobile-offline-escape {
+  margin-top: 0.85rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+/* 1-spelarläge (responsivt för både mobil och dator) */
+.solo-shell {
+  min-height: 100dvh;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 0.85rem 1rem 2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.solo-tabs {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.solo-tab-btn {
+  flex: 1;
+  min-width: 140px;
+  padding: 0.72rem 0.95rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.78);
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.solo-tab-btn.is-active {
+  background: linear-gradient(135deg, rgba(79, 70, 229, 0.35), rgba(37, 99, 235, 0.35));
+  border-color: var(--accent-gold);
+  color: #fff;
+  box-shadow: 0 4px 18px rgba(37, 99, 235, 0.25);
+}
+
+.solo-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 1.15fr) minmax(300px, 0.85fr);
+  gap: 1.1rem;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .solo-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.solo-radar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.solo-radar-wrap {
+  max-width: 560px;
+}
+
+.solo-sub-actions {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.lab-btn-row {
+  display: flex;
+  gap: 0.5rem;
+}

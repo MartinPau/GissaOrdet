@@ -74,11 +74,17 @@ export function renderHostScreen({
                 : "API-nyckel saknas"
           }</span>
         </div>
+        <button class="btn btn-primary btn-sm" data-action="open-solo-mode" title="Testa och spela själv i 1-spelarläget på den här skärmen">
+          🕹️ 1-spelarläge
+        </button>
         <button class="btn btn-ghost btn-sm" data-action="open-local-player" title="Öppna en mobilvy i en ny flik för att testa eller spela med själv">
           + Öppna spelarflik
         </button>
         <button class="btn btn-ghost btn-sm" data-action="toggle-mute" title="Ljud på/av">
           ${muted ? "🔇 Ljud av" : "🔊 Ljud på"}
+        </button>
+        <button class="btn btn-ghost btn-sm" data-action="lock-vault" title="Lås spelet med lösenord">
+          🔒 Lås
         </button>
       </div>
     </header>
@@ -187,11 +193,16 @@ function renderLobbyPhase({ state, joinUrl, qrSvg, apiKeyPresent, apiStatusText 
 
         <div class="lobby-start-actions">
           <button class="btn btn-primary btn-xl" data-action="start-round-1" ${canStart ? "" : "disabled"}>
-            Starta Matchen (Dela ut 5 ord) →
+            Starta Flerspelarmatch (Dela ut 5 ord) →
           </button>
-          <button class="btn btn-secondary btn-lg" data-action="start-sandbox" ${canStart ? "" : "disabled"}>
-            Öppna Övnings-Sandbox först
-          </button>
+          <div style="display:flex; gap:0.6rem; flex-wrap:wrap">
+            <button class="btn btn-secondary btn-lg" style="flex:1" data-action="start-sandbox" ${canStart ? "" : "disabled"}>
+              Övnings-Sandbox
+            </button>
+            <button class="btn btn-secondary btn-lg" style="flex:1" data-action="open-solo-mode">
+              🕹️ Testa 1-spelarläge nu
+            </button>
+          </div>
           ${
             !canStart
               ? `<p class="start-blocker-hint">
@@ -211,15 +222,14 @@ function renderLobbyPhase({ state, joinUrl, qrSvg, apiKeyPresent, apiStatusText 
         <div class="card-eyebrow">AI-DOMARE &amp; REGLER</div>
         <h2>Gemini Decision 2</h2>
         <p class="settings-desc">
-          API-nyckeln sparas endast lokalt på den här datorn och skickas aldrig till mobilerna.
+          Din krypterade API-nyckel låstes upp via lösenordet och hålls enbart i minnet under sessionen.
         </p>
 
         <div class="form-group">
-          <label for="host-api-key-input">Gemini API-nyckel</label>
+          <label for="host-api-key-input">Aktiv API-nyckel (valfritt att byta)</label>
           <div class="api-key-row">
-            <input id="host-api-key-input" type="password" placeholder="AIza..." value="${apiKeyPresent ? "••••••••••••••••" : ""}" autocomplete="off"/>
-            <button class="btn btn-secondary btn-sm" data-action="save-api-key">Spara</button>
-            <button class="btn btn-ghost btn-sm" data-action="test-api-key">Testa</button>
+            <input id="host-api-key-input" type="password" placeholder="Upplåst via lösenord..." value="${apiKeyPresent ? "••••••••••••••••" : ""}" autocomplete="off"/>
+            <button class="btn btn-secondary btn-sm" data-action="test-api-key">Testa AI</button>
           </div>
           ${apiStatusText ? `<div class="api-status-note">${esc(apiStatusText)}</div>` : ""}
         </div>

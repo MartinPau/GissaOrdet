@@ -19,7 +19,9 @@ import { clamp, computeCriteriaColor } from "./color.js";
 import { isTooSimilarSurfaceForm, normalizeSwedishWord } from "./words.js";
 
 const MODEL_ID = "gemini-decision-2";
+const FAST_TEXT_MODEL_ID = "gemini-3.5-flash-lite";
 const REST_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions";
+const INTERACTIONS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions";
 
 const SEMANTIC_RUBRIC = [
   "0: Helt orelaterade begrepp utan några gemensamma konceptuella drag.",
@@ -372,4 +374,157 @@ export function evaluateDemoHeuristic(hiddenWord, clueWord) {
     criteria,
     color: computeCriteriaColor(criteria)
   };
+}
+
+/**
+ * Kurerade svenska 3-stegsledtrådar för 1-spelarläget (utvärderas ändå live av Gemini Decision 2
+ * så att exakt % och RGB-färg kommer från AI-domaren!).
+ */
+export const SOLO_CURATED_CLUES = {
+  krona: ["tand", "träd", "kung"],
+  bank: ["sand", "ränta", "pengar"],
+  mål: ["domstol", "språk", "fotboll"],
+  ström: ["älv", "kabel", "elektricitet"],
+  våg: ["kök", "strand", "hav"],
+  fjäder: ["madrass", "vinge", "fågel"],
+  lås: ["cykel", "dörr", "nyckel"],
+  skugga: ["sol", "mörker", "silhuett"],
+  spegel: ["bad", "reflektion", "glas"],
+  kompass: ["magnet", "pol", "nord"],
+  fyr: ["kust", "ljus", "sjöfart"],
+  timglas: ["öken", "sand", "tid"],
+  vulkan: ["aska", "krater", "lava"],
+  ankare: ["kedja", "botten", "fartyg"],
+  glaciär: ["klimat", "berg", "is"],
+  labyrint: ["Minotauros", "gång", "gåta"],
+  mikroskop: ["lins", "bakterie", "laboratorium"],
+  paraply: ["vind", "moln", "regn"],
+  kameleont: ["ödla", "kamouflage", "färg"],
+  teleskop: ["galax", "lins", "stjärna"],
+  pendel: ["svängning", "tyngdkraft", "klocka"],
+  bikupa: ["vax", "drottning", "honung"],
+  orkester: ["dirigent", "konsert", "instrument"],
+  pass: ["gräns", "stämpel", "resa"]
+};
+
+async function callFastInteractionText(apiKey, promptText) {
+  const sdk = await tryLoadGenAiSdk();
+  if (sdk && sdk.GoogleGenAI) {
+    try {
+      const ai = new sdk.GoogleGenAI({
+        apiKey,
+        apiVersion: "v1beta",
+        httpOptions: { apiVersion: "v1beta" }
+      });
+      if (ai.interactions && typeof ai.interactions.create === "function") {
+        const resp = await ai.interactions.create({
+          model: FAST_TEXT_MODEL_ID,
+          input: promptText,
+          store: false
+        });
+        if (resp?.output_text) return resp.output_text;
+      }
+    } catch (_e) {}
+  }
+
+  const res = await fetch(INTERACTIONS_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey
+    },
+    body: JSON.stringify({
+      model: FAST_TEXT_MODEL_ID,
+      input: promptText,
+      store: false
+    })
+  });
+  if (!res.ok) return "";
+  const data = await res.json();
+  const steps = data?.steps || [];
+  let out = "";
+  for (const st of steps) {
+    if (st.type === "model_output" && Array.isArray(st.content)) {
+      for (const item of st.content) {
+        if (item.type === "text" && item.text) out += item.text;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Hämtar en klurig svensk ledtråd för steg 1, 2 eller 3 när spelaren kör 1-spelarläge som Gissare,
+ * och utvärderar den genom Gemini Decision 2 för äkta avstånd & RGB-färg!
+ */
+export async function generateSoloAiClue({ apiKey, hiddenWord, stage, usedClues = [], demoMode = false }) {
+  const normHidden = normalizeSwedishWord(hiddenWord);
+  const usedSet = new Set(usedClues.map(normalizeSwedishWord));
+  let candidates = [];
+
+  if (SOLO_CURATED_CLUES[normHidden]) {
+    candidates.push(...SOLO_CURATED_CLUES[normHidden]);
+  }
+
+  if (apiKey && !demoMode && candidates.filter((c) => !usedSet.has(normalizeSwedishWord(c))).length === 0) {
+    const prompt = `Du spelar ordassociationsspelet Hidden Word på svenska. Det hemliga ordet är "${hiddenWord}". Föreslå 3 olika svenska substantiv (ett ord per rad, inga förklaringar, inte själva ordet "${hiddenWord}") som är starkt associerade med "${hiddenWord}" – gärna lite kluriga i början och tydligare mot slutet. Undvik: ${usedClues.join(", ") || "inga"}.`;
+    const text = await callFastInteractionText(apiKey, prompt).catch(() => "");
+    const parsed = text
+      .split(/[\n,;]+/)
+      .map((s) => s.replace(/^[\d.\-*]+\s*/, "").trim())
+      .filter((s) => s.length >= 2 && s.split(/\s+/).length === 1);
+    candidates.push(...parsed);
+  }
+
+  const available = candidates.filter(
+    (c) => !usedSet.has(normalizeSwedishWord(c)) && !isTooSimilarSurfaceForm(c, hiddenWord)
+  );
+  const chosenWord = available[Math.min(stage - 1, available.length - 1)] || available[0] || "begrepp";
+
+  return await evaluateClueWithDecision2({
+    apiKey,
+    hiddenWord,
+    clueWord: chosenWord,
+    demoMode
+  });
+}
+
+/**
+ * Låter 2 AI-motståndare gissa på spelarens gömda ord i 1-spelarläget (AI:n ser ENBART de låsta ledtrådarna,
+ * aldrig spelarens gömda ord!).
+ */
+export async function generateSoloAiGuesses({ apiKey, lockedClues, previousGuesses = [], demoMode = false }) {
+  if (!apiKey || demoMode) {
+    return [
+      { botName: "AI-Sofia", guess: "föremål" },
+      { botName: "AI-Viktor", guess: "natur" }
+    ];
+  }
+
+  const clueDesc = lockedClues
+    .map(
+      (c) =>
+        `Steg ${c.stage}: "${c.clueWord}" (${c.similarity.toFixed(1)} % – ${c.color.dominantLabel})`
+    )
+    .join("; ");
+
+  const prompt = [
+    "Vi spelar det svenska ordspelet Gissa Ordet (Hidden Word).",
+    "Det gömda ordet är ett svenskt substantiv i grundform (ej egennamn).",
+    `Hittills givna ledtrådar: ${clueDesc}.`,
+    previousGuesses.length ? `Tidigare felaktiga gissningar: ${previousGuesses.join(", ")}.` : "",
+    "Ge exakt 2 kvalificerade gissningar (från två olika AI-spelare) på vilket det gömda svenska substantivet är.",
+    "Svara ENDAST med två svenska substantiv i grundform separerade med kommatecken, t.ex.: ord1, ord2"
+  ].join("\n");
+
+  const raw = await callFastInteractionText(apiKey, prompt).catch(() => "");
+  const parts = raw
+    .split(/[,\n]+/)
+    .map((s) => s.replace(/[^a-zA-ZåäöÅÄÖ\-]/g, "").trim().toLowerCase())
+    .filter(Boolean);
+
+  return [
+    { botName: "AI-Sofia", guess: parts[0] || "gåta" },
+    { botName: "AI-Viktor", guess: parts[1] || parts[0] || "symbol" }
+  ];
 }

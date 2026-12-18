@@ -1,17 +1,26 @@
 /**
  * Realtidsnätverk för Gissa Ordet (100 % statiskt för GitHub Pages).
  *
- * Kombinerar två synkroniseringslager automatiskt:
- *  1. PeerJS (WebRTC DataChannels) – så att mobiler på valfritt Wi-Fi eller 4G/5G kan skanna QR-koden
- *     och koppla upp sig P2P direkt mot datorn (Hosten).
- *  2. BroadcastChannel – så att flera flikar på samma dator (t.ex. vid lokal testning eller demo)
- *     kopplar upp på 0 ms även helt offline!
- *
- * Alla meddelanden har ett unikt `msgId` så dubbletter mellan WebRTC och BroadcastChannel filtreras bort.
+ * Använder:
+ *  1. PeerJS (WebRTC DataChannels med JSON-serialisering & publika STUN-servrar) – så att iPhone/Android
+ *     på Wi-Fi eller 4G/5G kan skanna QR-koden och koppla upp sig direkt mot datorn.
+ *  2. BroadcastChannel – så att flera flikar på samma enhet synkar på 0 ms.
  */
 
-const PEER_PREFIX = "gissaordet-se-v1-";
+const PEER_PREFIX = "gissaordet-se-v2-";
 const ROOM_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+const PEER_OPTIONS = {
+  debug: 0,
+  config: {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun2.l.google.com:19302" },
+      { urls: "stun:stun.cloudflare.com:3478" }
+    ]
+  }
+};
 
 export function generateRoomCode(len = 5) {
   let code = "";
@@ -34,31 +43,52 @@ function makeMsgId() {
 }
 
 async function loadPeerClass() {
-  try {
-    const mod = await import("peerjs");
-    return mod.Peer || mod.default?.Peer || mod.default || null;
-  } catch (_err) {
-    return null;
+  if (typeof globalThis !== "undefined" && globalThis.Peer) {
+    return globalThis.Peer;
   }
+  if (typeof document !== "undefined") {
+    // Om fallback-skriptet fortfarande laddas, vänta kort eller ladda jsDelivr
+    const loaded = await new Promise((resolve) => {
+      let checks = 0;
+      const timer = setInterval(() => {
+        checks++;
+        if (globalThis.Peer) {
+          clearInterval(timer);
+          resolve(globalThis.Peer);
+        } else if (checks >= 12) {
+          clearInterval(timer);
+          resolve(null);
+        }
+      }, 150);
+    });
+    if (loaded) return loaded;
+  }
+  return null;
 }
 
 /**
  * Host-nätverk (körs på laptopen / storskärmen).
  */
 export class HostTransport {
-  constructor(roomCode, { onPlayerMessage, onStatusChange } = {}) {
+  constructor(roomCode, { onPlayerMessage, onStatusChange, onRoomCodeRotated } = {}) {
     this.roomCode = roomCode.toUpperCase();
     this.onPlayerMessage = onPlayerMessage || (() => {});
     this.onStatusChange = onStatusChange || (() => {});
+    this.onRoomCodeRotated = onRoomCodeRotated || (() => {});
     this.peer = null;
-    this.connections = new Map(); // playerId -> PeerJS DataConnection
+    this.connections = new Map();
     this.bc = null;
     this.seenMsgIds = new Set();
     this.webrtcReady = false;
+    this.rotateAttempts = 0;
   }
 
-  async start() {
-    // 1. Lokal BroadcastChannel (omedelbar flik-till-flik-synk på samma enhet)
+  _bindBroadcastChannel() {
+    if (this.bc) {
+      try {
+        this.bc.close();
+      } catch (_e) {}
+    }
     if (typeof BroadcastChannel !== "undefined") {
       this.bc = new BroadcastChannel(`gissaordet-room-${this.roomCode}`);
       this.bc.onmessage = (ev) => {
@@ -67,33 +97,64 @@ export class HostTransport {
         this._handleIncoming(packet);
       };
     }
+  }
 
-    // 2. PeerJS WebRTC för mobiler som skannar QR-koden
+  async start() {
+    this._bindBroadcastChannel();
+
     const PeerClass = await loadPeerClass();
     if (!PeerClass) {
-      this.onStatusChange({ webrtc: "offline", message: "Lokal synk aktiv (PeerJS ej nåbart offline)" });
+      this.onStatusChange({
+        webrtc: "offline",
+        message: "Endast lokal fliksynk (PeerJS blockerades av nätverket)"
+      });
       return;
     }
 
+    this._openHostPeer(PeerClass);
+  }
+
+  _openHostPeer(PeerClass) {
+    if (this.peer) {
+      try {
+        this.peer.destroy();
+      } catch (_e) {}
+    }
+
+    const peerId = `${PEER_PREFIX}${this.roomCode}`;
     try {
-      const peerId = `${PEER_PREFIX}${this.roomCode}`;
-      this.peer = new PeerClass(peerId, {
-        debug: 0
-      });
+      this.peer = new PeerClass(peerId, PEER_OPTIONS);
 
       this.peer.on("open", () => {
         this.webrtcReady = true;
-        this.onStatusChange({ webrtc: "online", message: "Redo för mobiler via QR-kod" });
+        this.onStatusChange({
+          webrtc: "online",
+          message: `Rum ${this.roomCode} online för mobiler`
+        });
       });
 
       this.peer.on("connection", (conn) => {
-        conn.on("data", (packet) => {
+        conn.on("open", () => {
+          // Skicka direkt en ping-bekräftelse när kanalen öppnas
+          try {
+            conn.send({
+              msgId: makeMsgId(),
+              direction: "to_player",
+              targetPlayerId: "*",
+              payload: { type: "CHANNEL_OPEN", roomCode: this.roomCode }
+            });
+          } catch (_e) {}
+        });
+
+        conn.on("data", (raw) => {
+          const packet = typeof raw === "string" ? safeJsonParse(raw) : raw;
           if (!packet || packet.direction !== "to_host") return;
           if (packet.playerId) {
             this.connections.set(packet.playerId, conn);
           }
           this._handleIncoming(packet);
         });
+
         conn.on("close", () => {
           for (const [pid, c] of this.connections.entries()) {
             if (c === conn) this.connections.delete(pid);
@@ -101,14 +162,33 @@ export class HostTransport {
         });
       });
 
+      this.peer.on("disconnected", () => {
+        if (this.peer && !this.peer.destroyed) {
+          try {
+            this.peer.reconnect();
+          } catch (_e) {}
+        }
+      });
+
       this.peer.on("error", (err) => {
+        // Om rumskoden fortfarande är låst på PeerServer efter siduppdatering -> byt rumskod direkt!
+        if (err?.type === "unavailable-id" && this.rotateAttempts < 4) {
+          this.rotateAttempts++;
+          this.roomCode = generateRoomCode(5);
+          this._bindBroadcastChannel();
+          this.onRoomCodeRotated(this.roomCode);
+          this._openHostPeer(PeerClass);
+          return;
+        }
         this.onStatusChange({
           webrtc: this.webrtcReady ? "online" : "degraded",
-          message: `WebRTC-notis: ${err?.type || "anslutningsvarning"}`
+          message: this.webrtcReady
+            ? `Rum ${this.roomCode} online`
+            : `WebRTC: ${err?.type || "ansluter..."}`
         });
       });
     } catch (_err) {
-      this.onStatusChange({ webrtc: "offline", message: "Endast lokal synk tillgänglig" });
+      this.onStatusChange({ webrtc: "offline", message: "Lokal fliksynk aktiv" });
     }
   }
 
@@ -142,39 +222,6 @@ export class HostTransport {
     }
   }
 
-  broadcast(payloadFactoryOrObject) {
-    if (typeof payloadFactoryOrObject === "function") {
-      // Skicka skräddarsydd vy per spelare (så att ingen mobil någonsin får en annan spelares hemliga ord i nätverkspaketet!)
-      const knownIds = new Set(this.connections.keys());
-      for (const pid of knownIds) {
-        this.sendToPlayer(pid, payloadFactoryOrObject(pid));
-      }
-      if (this.bc) {
-        // För BroadcastChannel skickar vi per-spelare för alla registrerade spelare via callbackens lista om angiven
-      }
-      return;
-    }
-
-    const packet = {
-      msgId: makeMsgId(),
-      direction: "to_player",
-      targetPlayerId: "*",
-      payload: payloadFactoryOrObject
-    };
-    for (const conn of this.connections.values()) {
-      if (conn && conn.open) {
-        try {
-          conn.send(packet);
-        } catch (_e) {}
-      }
-    }
-    if (this.bc) {
-      try {
-        this.bc.postMessage(packet);
-      } catch (_e) {}
-    }
-  }
-
   destroy() {
     if (this.bc) this.bc.close();
     if (this.peer) this.peer.destroy();
@@ -195,7 +242,7 @@ export class PlayerTransport {
     this.bc = null;
     this.seenMsgIds = new Set();
     this.connected = false;
-    this.reconnectTimer = null;
+    this.retryInterval = null;
   }
 
   async start() {
@@ -211,69 +258,107 @@ export class PlayerTransport {
         }
         this._handleIncoming(packet);
       };
-      // Skicka direkt en ping över BroadcastChannel om vi råkar vara på samma enhet
       this.send({ type: "PING" });
     }
 
     const PeerClass = await loadPeerClass();
-    if (!PeerClass) return;
+    if (!PeerClass) {
+      this.onConnectionChange({
+        connected: this.connected,
+        error: "Kunde inte ladda PeerJS i mobilens webbläsare."
+      });
+      return;
+    }
 
     try {
-      this.peer = new PeerClass({ debug: 0 });
+      this.peer = new PeerClass(PEER_OPTIONS);
       this.peer.on("open", () => {
         this._connectToHost();
       });
+
       this.peer.on("disconnected", () => {
-        this._scheduleReconnect();
+        if (this.peer && !this.peer.destroyed) {
+          try {
+            this.peer.reconnect();
+          } catch (_e) {}
+        }
       });
-      this.peer.on("error", () => {
-        this._scheduleReconnect();
+
+      this.peer.on("error", (err) => {
+        if (!this.connected) {
+          this.onConnectionChange({
+            connected: false,
+            error:
+              err?.type === "peer-unavailable"
+                ? `Hittar ingen aktiv dator med rumskod ${this.roomCode} – kontrollera att storskärmen är upplåst och öppen på datorn!`
+                : null
+          });
+        }
       });
+
+      // Automatisk återanslutningsloop var 3.5 sekund tills kontakt med datorn är upprättad
+      this.retryInterval = setInterval(() => {
+        if (!this.connected) {
+          if (this.bc) this.send({ type: "PING" });
+          if (this.peer && !this.peer.destroyed) {
+            if (this.peer.disconnected) {
+              try {
+                this.peer.reconnect();
+              } catch (_e) {}
+            } else if (!this.conn || !this.conn.open) {
+              this._connectToHost();
+            }
+          }
+        }
+      }, 3500);
     } catch (_err) {}
   }
 
+  retryNow() {
+    this.send({ type: "PING" });
+    this._connectToHost();
+  }
+
   _connectToHost() {
-    if (!this.peer || this.peer.destroyed) return;
+    if (!this.peer || this.peer.destroyed || !this.peer.open) return;
+    if (this.conn && this.conn.open) {
+      this.send({ type: "PING" });
+      return;
+    }
+    if (this.conn) {
+      try {
+        this.conn.close();
+      } catch (_e) {}
+    }
+
     const hostPeerId = `${PEER_PREFIX}${this.roomCode}`;
-    const conn = this.peer.connect(hostPeerId, { reliable: true });
+    const conn = this.peer.connect(hostPeerId, {
+      reliable: true,
+      serialization: "json"
+    });
     this.conn = conn;
 
     conn.on("open", () => {
       this.connected = true;
-      this.onConnectionChange({ connected: true, transport: "webrtc" });
+      this.onConnectionChange({ connected: true, transport: "webrtc", error: null });
       this.send({ type: "PING" });
     });
 
-    conn.on("data", (packet) => {
+    conn.on("data", (raw) => {
+      const packet = typeof raw === "string" ? safeJsonParse(raw) : raw;
       if (!packet || packet.direction !== "to_player") return;
       if (packet.targetPlayerId !== "*" && packet.targetPlayerId !== this.playerId) return;
+      if (!this.connected) {
+        this.connected = true;
+        this.onConnectionChange({ connected: true, transport: "webrtc", error: null });
+      }
       this._handleIncoming(packet);
     });
 
     conn.on("close", () => {
       this.connected = false;
       this.onConnectionChange({ connected: false });
-      this._scheduleReconnect();
     });
-
-    conn.on("error", () => {
-      this._scheduleReconnect();
-    });
-  }
-
-  _scheduleReconnect() {
-    if (this.reconnectTimer) return;
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      if (this.peer && !this.peer.destroyed) {
-        if (this.peer.disconnected) {
-          try {
-            this.peer.reconnect();
-          } catch (_e) {}
-        }
-        this._connectToHost();
-      }
-    }, 2200);
   }
 
   _handleIncoming(packet) {
@@ -282,6 +367,10 @@ export class PlayerTransport {
     if (this.seenMsgIds.size > 1500) {
       const first = this.seenMsgIds.values().next().value;
       this.seenMsgIds.delete(first);
+    }
+    if (packet.payload?.type === "CHANNEL_OPEN") {
+      this.send({ type: "PING" });
+      return;
     }
     this.onHostMessage(packet.payload);
   }
@@ -306,8 +395,16 @@ export class PlayerTransport {
   }
 
   destroy() {
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.retryInterval) clearInterval(this.retryInterval);
     if (this.bc) this.bc.close();
     if (this.peer) this.peer.destroy();
+  }
+}
+
+function safeJsonParse(str) {
+  try {
+    return JSON.parse(str);
+  } catch (_e) {
+    return null;
   }
 }
