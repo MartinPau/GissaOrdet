@@ -1,0 +1,245 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  SWEDISH_HIDDEN_WORDS,
+  dealWordEnvelopes,
+  isCorrectSwedishGuess,
+  isTooSimilarSurfaceForm
+} from "../js/words.js";
+import { computeCriteriaColor, similarityToRadialFraction } from "../js/color.js";
+import { parseDecision2Response } from "../js/decisions.js";
+import {
+  PHASES,
+  createInitialGameState,
+  registerOrUpdatePlayer,
+  startRoundWordSelection,
+  selectPlayerHiddenWord,
+  startTurn,
+  beginClueStage,
+  applyEvaluatedClueAttempt,
+  spendExtraGuessToken,
+  submitPlayerGuesses,
+  resolveGuessStage,
+  advanceAfterTurnReveal,
+  buildPlayerViewState
+} from "../js/game.js";
+import { encodeQrMatrix, generateQrSvg } from "../js/qr.js";
+import { renderAssociationRadarSvg } from "../js/radar.js";
+
+test("Svensk ordlista innehåller 200+ unika gemena substantiv utan egennamn", () => {
+  assert.ok(SWEDISH_HIDDEN_WORDS.length >= 200, `Antal ord: ${SWEDISH_HIDDEN_WORDS.length}`);
+  const seen = new Set();
+  for (const w of SWEDISH_HIDDEN_WORDS) {
+    assert.equal(w, w.trim().toLowerCase(), `Ord måste vara trimmat och gement: ${w}`);
+    assert.ok(w.length >= 2);
+    assert.ok(!seen.has(w), `Dubblett hittades i ordlistan: ${w}`);
+    seen.add(w);
+  }
+
+  const envelopes = dealWordEnvelopes(["p1", "p2", "p3", "p4"], 5);
+  const allDealt = new Set();
+  for (const pid of ["p1", "p2", "p3", "p4"]) {
+    assert.equal(envelopes[pid].length, 5);
+    for (const w of envelopes[pid]) allDealt.add(w);
+  }
+  assert.equal(allDealt.size, 20, "Alla utdelade kuvertord ska vara unika mellan spelarna");
+});
+
+test("Svensk gissningsrättning och böjningsskydd fungerar korrekt", () => {
+  assert.equal(isCorrectSwedishGuess("krona", "krona"), true);
+  assert.equal(isCorrectSwedishGuess("Kronan", "krona"), true);
+  assert.equal(isCorrectSwedishGuess("en krona", "krona"), true);
+  assert.equal(isCorrectSwedishGuess("slottet", "slott"), true);
+  assert.equal(isCorrectSwedishGuess("kung", "krona"), false);
+
+  assert.equal(isTooSimilarSurfaceForm("kronor", "krona"), true);
+  assert.equal(isTooSimilarSurfaceForm("kronorna", "krona"), true);
+  assert.equal(isTooSimilarSurfaceForm("kung", "krona"), false);
+});
+
+test("RGB-primärfärgsblandning ger Röd, Grön, Blå, Lila och steglös Blålila", () => {
+  const pureRed = computeCriteriaColor({ semantic: 95, contextual: 10, relational: 10 });
+  assert.ok(pureRed.r >= 245 && pureRed.g < 45 && pureRed.b < 60, `Förväntade röd: ${pureRed.rgb}`);
+
+  const pureGreen = computeCriteriaColor({ semantic: 10, contextual: 95, relational: 10 });
+  assert.ok(pureGreen.g >= 235 && pureGreen.r < 35, `Förväntade grön: ${pureGreen.rgb}`);
+
+  const pureBlue = computeCriteriaColor({ semantic: 10, contextual: 10, relational: 95 });
+  assert.ok(pureBlue.b >= 245 && pureBlue.r < 45, `Förväntade blå: ${pureBlue.rgb}`);
+
+  const equalPurple = computeCriteriaColor({ semantic: 90, contextual: 10, relational: 90 });
+  assert.ok(equalPurple.r >= 230 && equalPurple.b >= 230 && equalPurple.g < 110, `Förväntade lila: ${equalPurple.rgb}`);
+
+  const blueLeaningPurple = computeCriteriaColor({ semantic: 68, contextual: 10, relational: 92 });
+  assert.equal(blueLeaningPurple.b, 255);
+  assert.ok(
+    blueLeaningPurple.r > pureBlue.r + 70 && blueLeaningPurple.r < equalPurple.r - 30,
+    `Förväntade 'mer blå än lila': ${blueLeaningPurple.rgb}`
+  );
+
+  // Avstånd från frågetecknet i mitten: högre procent = närmare mitten (mindre radieandel)
+  const d97 = similarityToRadialFraction(97, 90);
+  const d90 = similarityToRadialFraction(90, 90);
+  const d50 = similarityToRadialFraction(50, 90);
+  const d0 = similarityToRadialFraction(0, 90);
+  assert.ok(d97 < d90 && d90 < d50 && d50 < d0);
+});
+
+test("Gemini Decision 2-parser hanterar noul [0,1] och score [0..10] korrekt", () => {
+  // Avvisar icke-substantiv
+  const nonNoun = parseDecision2Response(
+    {
+      answers: {
+        is_valid_clue_noun: { type: "noul", noul: 0.04, confidence: 0.96 },
+        is_same_lemma: { type: "noul", noul: 0.0, confidence: 1.0 }
+      }
+    },
+    "träd",
+    "springande"
+  );
+  assert.equal(nonNoun.valid, false);
+
+  // En stark relationell koppling (träd -> rot) når >= 90 % och får blå färg
+  const validRel = parseDecision2Response(
+    {
+      answers: {
+        is_valid_clue_noun: { type: "noul", noul: 0.998, confidence: 0.998 },
+        is_same_lemma: { type: "noul", noul: 0.002, confidence: 0.998 },
+        semantic_distance: { type: "score", score: 4.2, confidence: 0.85, probabilities: {}, legend: {} },
+        contextual_cooccur: { type: "score", score: 6.5, confidence: 0.82, probabilities: {}, legend: {} },
+        relational_struct: { type: "score", score: 9.5, confidence: 0.94, probabilities: {}, legend: {} },
+        overall_assoc: { type: "score", score: 9.3, confidence: 0.91, probabilities: {}, legend: {} }
+      }
+    },
+    "träd",
+    "rot"
+  );
+  assert.equal(validRel.valid, true);
+  assert.ok(validRel.similarity >= 90.0, `Förväntade >=90%, fick ${validRel.similarity}`);
+  assert.equal(validRel.color.b, 255);
+});
+
+test("Komplett 2-rundors spelcykel med 90%-gräns, Polletter, poäng & sekretess", () => {
+  const state = createInitialGameState("TEST9");
+  registerOrUpdatePlayer(state, { id: "p1", name: "Alice", avatar: "data:image/jpeg;base64,a" });
+  registerOrUpdatePlayer(state, { id: "p2", name: "Bob", avatar: "data:image/jpeg;base64,b" });
+  registerOrUpdatePlayer(state, { id: "p3", name: "Cleo", avatar: "data:image/jpeg;base64,c" });
+
+  startRoundWordSelection(state, 1);
+  assert.equal(state.phase, PHASES.WORD_SELECTION);
+
+  for (const pid of ["p1", "p2", "p3"]) {
+    const firstWord = state.envelopes[pid][0];
+    const sel = selectPlayerHiddenWord(state, pid, firstWord);
+    assert.equal(sel.ok, true);
+  }
+
+  startTurn(state, 0);
+  assert.equal(state.phase, PHASES.CLUE_STAGE);
+  const qId = state.turn.questionerId;
+  const guessers = ["p1", "p2", "p3"].filter((id) => id !== qId);
+
+  // Försök #1 under 90 % -> stannar i CLUE_STAGE och förblir hemligt för gissare
+  const sub90 = applyEvaluatedClueAttempt(state, {
+    valid: true,
+    clueWord: "metall",
+    similarity: 82.4,
+    criteria: { semantic: 40, contextual: 60, relational: 82 },
+    color: computeCriteriaColor({ semantic: 40, contextual: 60, relational: 82 })
+  });
+  assert.equal(sub90.status, "BELOW_THRESHOLD");
+  assert.equal(state.phase, PHASES.CLUE_STAGE);
+
+  const guesserView = buildPlayerViewState(state, guessers[0]);
+  assert.equal(guesserView.turn.hiddenWord, null, "Gissare får ALDRIG se det gömda ordet under spel");
+  assert.equal(guesserView.turn.myAttempts.length, 0, "Gissare får inte se underkända <90%-försök");
+
+  const questionerView = buildPlayerViewState(state, qId);
+  assert.equal(questionerView.turn.hiddenWord, state.turn.hiddenWord);
+  assert.equal(questionerView.turn.myAttempts.length, 1);
+
+  // Försök #2 når 91.8 % -> låser in direkt och byter till GUESS_STAGE
+  const hit90 = applyEvaluatedClueAttempt(state, {
+    valid: true,
+    clueWord: "valuta",
+    similarity: 91.8,
+    criteria: { semantic: 91, contextual: 85, relational: 88 },
+    color: computeCriteriaColor({ semantic: 91, contextual: 85, relational: 88 })
+  });
+  assert.equal(hit90.status, "LOCKED_IN");
+  assert.equal(state.phase, PHASES.GUESS_STAGE);
+
+  // Gissare 1 använder en Pollett och skickar 2 felgissningar; Gissare 2 skickar 1 felgissning
+  const tok = spendExtraGuessToken(state, guessers[0]);
+  assert.equal(tok.ok, true);
+  assert.equal(tok.remainingTokens, 1);
+  assert.equal(spendExtraGuessToken(state, guessers[0]).ok, false, "Max 1 pollett per gömt ord");
+
+  submitPlayerGuesses(state, guessers[0], ["felord1", "felord2"]);
+  const subAll = submitPlayerGuesses(state, guessers[1], ["felord3"]);
+  assert.equal(subAll.allSubmitted, true);
+
+  const resStage1 = resolveGuessStage(state);
+  assert.equal(resStage1.outcome, "STAGE_SURVIVED");
+  assert.equal(state.players.find((p) => p.id === qId).score, 1, "Ordgivaren får +1 p för överlevt Steg 1");
+
+  // Gå till Steg 2 -> Gissare 2 knäcker ordet (+3 p i Steg 2, medan ordgivaren behåller sin 1 p från Steg 1)
+  beginClueStage(state, 2);
+  applyEvaluatedClueAttempt(state, {
+    valid: true,
+    clueWord: "skattkista",
+    similarity: 93.2,
+    criteria: { semantic: 75, contextual: 93, relational: 70 },
+    color: computeCriteriaColor({ semantic: 75, contextual: 93, relational: 70 })
+  });
+  submitPlayerGuesses(state, guessers[0], ["annatfel"]);
+  submitPlayerGuesses(state, guessers[1], [state.turn.hiddenWord]);
+  const resStage2 = resolveGuessStage(state);
+
+  assert.equal(resStage2.outcome, "SOLVED");
+  assert.equal(state.phase, PHASES.TURN_REVEAL);
+  assert.equal(state.players.find((p) => p.id === guessers[1]).score, 3);
+  assert.equal(state.players.find((p) => p.id === qId).score, 1);
+
+  // Verifiera 2× multiplikator i Runda 2
+  startRoundWordSelection(state, 2);
+  for (const pid of ["p1", "p2", "p3"]) {
+    selectPlayerHiddenWord(state, pid, state.envelopes[pid][0]);
+  }
+  startTurn(state, 0);
+  assert.equal(state.turn.multiplier, 2);
+  advanceAfterTurnReveal(state);
+});
+
+test("QR-kod och SVG-associationsgraf renderas korrekt", async () => {
+  const url = "https://example.github.io/GissaOrdet/?room=ORD90";
+  const matrix = encodeQrMatrix(url);
+  assert.ok(matrix.length >= 25 && matrix.length <= 41);
+  const qrSvg = await generateQrSvg(url);
+  assert.ok(qrSvg.startsWith("<svg") && qrSvg.includes("<path"));
+
+  const radarHidden = renderAssociationRadarSvg({
+    clues: [
+      {
+        stage: 1,
+        clueWord: "kung",
+        similarity: 92.4,
+        criteria: { semantic: 88, contextual: 50, relational: 89 },
+        color: computeCriteriaColor({ semantic: 88, contextual: 50, relational: 89 })
+      }
+    ],
+    threshold: 90,
+    revealedWord: null
+  });
+  assert.ok(radarHidden.includes(">?<"), "Ska visa ? i mitten under pågående tur");
+  assert.ok(radarHidden.includes("GRÄNS 90 %"));
+  assert.ok(radarHidden.includes("kung"));
+
+  const radarRevealed = renderAssociationRadarSvg({
+    clues: [],
+    threshold: 90,
+    revealedWord: "krona"
+  });
+  assert.ok(radarRevealed.includes(">KRONA<"), "Ska avslöja KRONA i mitten vid turens slut");
+});
