@@ -14,6 +14,9 @@ function esc(str) {
 }
 
 export function renderAvatarHtml(player, sizeClass = "avatar-md") {
+  if (player?.isBot) {
+    return `<div class="player-avatar player-avatar-fallback ${sizeClass}" title="AI-Motståndare">🤖</div>`;
+  }
   if (player?.avatar) {
     return `<img src="${esc(player.avatar)}" alt="${esc(player.name)}" class="player-avatar ${sizeClass}"/>`;
   }
@@ -133,7 +136,8 @@ export function renderHostScreen({
 }
 
 function renderLobbyPhase({ state, joinUrl, qrSvg, apiKeyPresent, apiStatusText }) {
-  const canStart = state.players.length >= 2 && (apiKeyPresent || state.settings.demoMode);
+  const humanPlayers = state.players.filter((p) => !p.isBot);
+  const canStart = humanPlayers.length >= 1 && (apiKeyPresent || state.settings.demoMode);
 
   const playersMarkup =
     state.players.length === 0
@@ -184,32 +188,36 @@ function renderLobbyPhase({ state, joinUrl, qrSvg, apiKeyPresent, apiStatusText 
         <div class="roster-header">
           <div>
             <div class="card-eyebrow">STEG 2 · SPELARE I LOBBYN</div>
-            <h2>Registrerade spelare (${state.players.length})</h2>
+            <h2>Registrerade spelare (${humanPlayers.length})</h2>
           </div>
-          <span class="badge-hint">Minst 2 spelare</span>
+          <span class="badge-hint">1+ mobiler (1 mobil = möt AI!)</span>
         </div>
 
         ${playersMarkup}
 
         <div class="lobby-start-actions">
           <button class="btn btn-primary btn-xl" data-action="start-round-1" ${canStart ? "" : "disabled"}>
-            Starta Flerspelarmatch (Dela ut 5 ord) →
+            ${
+              humanPlayers.length === 1
+                ? "Starta med 1 mobil (mot AI-motståndare) →"
+                : `Starta Flerspelarmatch (${humanPlayers.length} spelare) →`
+            }
           </button>
           <div style="display:flex; gap:0.6rem; flex-wrap:wrap">
             <button class="btn btn-secondary btn-lg" style="flex:1" data-action="start-sandbox" ${canStart ? "" : "disabled"}>
               Övnings-Sandbox
             </button>
-            <button class="btn btn-secondary btn-lg" style="flex:1" data-action="open-solo-mode">
-              🕹️ Testa 1-spelarläge nu
+            <button class="btn btn-ghost btn-lg" style="flex:1" data-action="open-solo-mode" title="Spela direkt här på datorskärmen utan mobil">
+              🕹️ Spela här utan mobil
             </button>
           </div>
           ${
             !canStart
               ? `<p class="start-blocker-hint">
                   ${
-                    state.players.length < 2
-                      ? "Anslut minst 2 spelare via QR-koden (eller klicka '+ Öppna spelarflik' uppe till höger för att testa)."
-                      : "Ange din Gemini API-nyckel till höger eller slå på Demoläge för att starta."
+                    humanPlayers.length < 1
+                      ? "Skanna QR-koden med din mobil (inget lösenord krävs på mobilen!) för att testa med 1 eller flera mobiler."
+                      : "Kontrollera att Gemini API-nyckeln är aktiv eller slå på Demoläge."
                   }
                 </p>`
               : ""
@@ -363,15 +371,13 @@ function renderSandboxPhase({ state, isAnalyzing }) {
                   .slice(0, 8)
                   .map(
                     (item) => `
-                    <div class="sandbox-log-item" style="border-left: 4px solid ${esc(item.color.hex)}">
-                      <div class="sandbox-pair">
-                        <strong>${esc(item.targetWord)}</strong> → <strong>${esc(item.clueWord)}</strong>
-                        <span class="sandbox-pct" style="color:${esc(item.color.hex)}">${item.similarity.toFixed(1)} %</span>
-                      </div>
-                      <div class="sandbox-rgb-mini">
-                        <span class="c-red">R ${item.criteria.semantic}%</span> ·
-                        <span class="c-green">G ${item.criteria.contextual}%</span> ·
-                        <span class="c-blue">B ${item.criteria.relational}%</span>
+                    <div class="sandbox-log-item" style="border-left: 5px solid ${esc(item.color.hex)}">
+                      <div class="sandbox-pair" style="margin-bottom:0">
+                        <span style="display:inline-flex;align-items:center;gap:0.45rem">
+                          <span class="mini-color-swatch" style="background:${esc(item.color.hex)};box-shadow:0 0 8px ${esc(item.color.hex)}"></span>
+                          <strong>${esc(item.targetWord)}</strong> → <strong>${esc(item.clueWord)}</strong>
+                        </span>
+                        <strong class="sandbox-pct">${item.similarity.toFixed(1)} %</strong>
                       </div>
                     </div>
                   `
@@ -620,8 +626,7 @@ function renderArenaRightPanel(state, isAnalyzing) {
           <div class="featured-clue-banner" style="border-color:${esc(latestClue.color.hex)}; box-shadow: 0 0 24px ${esc(latestClue.color.glow)}">
             <span class="featured-clue-stage">LEDTRÅD STEG ${latestClue.stage} ${latestClue.autoFallback ? "(BÄSTA FÖRSÖK)" : ""}</span>
             <strong class="featured-clue-word">${esc(latestClue.clueWord)}</strong>
-            <span class="featured-clue-pct" style="color:${esc(latestClue.color.hex)}">${latestClue.similarity.toFixed(1)} %</span>
-            <small class="featured-clue-mix">${esc(latestClue.color.dominantLabel)}</small>
+            <span class="featured-clue-pct">${latestClue.similarity.toFixed(1)} %</span>
           </div>
         `
           : ""
@@ -710,20 +715,18 @@ function renderArenaRightPanel(state, isAnalyzing) {
       }
     </div>
 
-    <h4>Alla ledtrådars RGB-profil:</h4>
+    <h4>Alla givna ledtrådar:</h4>
     <div class="reveal-clues-breakdown">
       ${turn.lockedClues
         .map(
           (c) => `
-          <div class="breakdown-card" style="border-left: 4px solid ${esc(c.color.hex)}">
-            <div class="breakdown-top">
-              <strong>Steg ${c.stage}: ${esc(c.clueWord)}</strong>
-              <span style="color:${esc(c.color.hex)}">${c.similarity.toFixed(1)} %</span>
-            </div>
-            <div class="breakdown-rgb">
-              <span class="c-red">Röd ${c.criteria.semantic}%</span> ·
-              <span class="c-green">Grön ${c.criteria.contextual}%</span> ·
-              <span class="c-blue">Blå ${c.criteria.relational}%</span>
+          <div class="breakdown-card" style="border-left: 5px solid ${esc(c.color.hex)}">
+            <div class="breakdown-top" style="margin-bottom:0">
+              <strong style="display:inline-flex;align-items:center;gap:0.45rem">
+                <span class="mini-color-swatch" style="background:${esc(c.color.hex)};box-shadow:0 0 8px ${esc(c.color.hex)}"></span>
+                Steg ${c.stage}: ${esc(c.clueWord)}
+              </strong>
+              <strong>${c.similarity.toFixed(1)} %</strong>
             </div>
           </div>
         `

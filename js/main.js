@@ -657,6 +657,7 @@ async function bootHostApp(initialApiKey) {
   let apiStatusText = apiKey ? "✓ Krypterad Gemini Decision 2-nyckel upplåst och redo." : "";
   let networkStatusText = "Startar rum...";
   let isAnalyzing = false;
+  let botBusy = false;
   let hostError = null;
   let resolvingTimeout = false;
 
@@ -698,7 +699,99 @@ async function bootHostApp(initialApiKey) {
 
   function syncAllPlayers() {
     for (const p of state.players) {
-      syncPlayer(p.id);
+      if (!p.isBot) syncPlayer(p.id);
+    }
+    scheduleBotCheck();
+  }
+
+  /**
+   * Om spelaren testar med bara 1 ansluten mobil mot datorn finns en synkad AI-Motståndare i rummet.
+   * Den spelar sina ledtrådar och gissningar automatiskt mot datorns storskärm och din mobil!
+   */
+  function scheduleBotCheck() {
+    if (botBusy) return;
+    if (!state.turn) return;
+
+    // Fall A: AI-boten är Ordgivare i CLUE_STAGE -> generera & lås en ledtråd på storskärmen så mobilen får gissa!
+    if (state.phase === PHASES.CLUE_STAGE) {
+      const qPlayer = state.players.find((p) => p.id === state.turn.questionerId);
+      if (qPlayer?.isBot) {
+        botBusy = true;
+        isAnalyzing = true;
+        renderHost();
+        setTimeout(async () => {
+          try {
+            if (state.phase !== PHASES.CLUE_STAGE || !state.turn) return;
+            const used = state.turn.lockedClues.map((c) => c.clueWord);
+            const evalRes = await generateSoloAiClue({
+              apiKey,
+              hiddenWord: state.turn.hiddenWord,
+              stage: state.turn.stage,
+              usedClues: used,
+              demoMode: state.settings.demoMode
+            });
+            isAnalyzing = false;
+            botBusy = false;
+            if (state.phase !== PHASES.CLUE_STAGE || !state.turn) return;
+            const entry = evalRes.valid
+              ? evalRes
+              : buildFallbackAttemptForTimeout(state);
+            lockClueForCurrentStage(state, entry, false);
+            sound.playClueLocked();
+            renderHost();
+            syncAllPlayers();
+          } catch (err) {
+            isAnalyzing = false;
+            botBusy = false;
+            hostError = err?.message || "AI-motståndaren kunde inte nå Gemini Decision 2.";
+            renderHost();
+          }
+        }, 850);
+        return;
+      }
+    }
+
+    // Fall B: Människan på mobilen är Ordgivare och har nyss låst en ledtråd -> AI-boten gissar i GUESS_STAGE!
+    if (state.phase === PHASES.GUESS_STAGE) {
+      const stage = state.turn.stage;
+      const pendingBots = state.players.filter(
+        (p) =>
+          p.isBot &&
+          p.id !== state.turn.questionerId &&
+          !state.turn.guessesByStage[stage]?.[p.id]
+      );
+      if (pendingBots.length > 0) {
+        botBusy = true;
+        setTimeout(async () => {
+          try {
+            if (state.phase !== PHASES.GUESS_STAGE || !state.turn) {
+              botBusy = false;
+              return;
+            }
+            const botGuesses = await generateSoloAiGuesses({
+              apiKey,
+              lockedClues: state.turn.lockedClues,
+              demoMode: state.settings.demoMode
+            });
+            botBusy = false;
+            if (state.phase !== PHASES.GUESS_STAGE || !state.turn) return;
+            let allDone = false;
+            pendingBots.forEach((bot, idx) => {
+              const gWord = botGuesses[idx]?.guess || botGuesses[0]?.guess || "gåta";
+              const res = submitPlayerGuesses(state, bot.id, [gWord]);
+              if (res.allSubmitted) allDone = true;
+            });
+            if (allDone) {
+              finishGuessStage();
+            } else {
+              renderHost();
+              syncAllPlayers();
+            }
+          } catch (_e) {
+            botBusy = false;
+          }
+        }, 1200);
+      }
     }
   }
 
@@ -708,12 +801,16 @@ async function bootHostApp(initialApiKey) {
     switch (msg.type) {
       case "PING": {
         const isKnown = state.players.some((p) => p.id === playerId);
-        transport.sendToPlayer(playerId, {
-          type: "WELCOME",
-          roomCode: state.roomCode,
-          registered: isKnown,
-          viewState: isKnown ? buildPlayerViewState(state, playerId) : null
-        });
+        if (isKnown && msg.version !== state.version) {
+          syncPlayer(playerId);
+        } else {
+          transport.sendToPlayer(playerId, {
+            type: "WELCOME",
+            roomCode: state.roomCode,
+            registered: isKnown,
+            viewState: isKnown ? buildPlayerViewState(state, playerId) : null
+          });
+        }
         break;
       }
 
@@ -985,7 +1082,7 @@ async function bootHostApp(initialApiKey) {
         break;
 
       case "start-round-1":
-        startRoundWordSelection(state, 1);
+        startRoundWordSelection(state, 1, Object.keys(SOLO_CURATED_CLUES));
         renderHost();
         syncAllPlayers();
         break;
@@ -1025,7 +1122,7 @@ async function bootHostApp(initialApiKey) {
         break;
 
       case "start-next-round":
-        startRoundWordSelection(state, state.round + 1);
+        startRoundWordSelection(state, state.round + 1, Object.keys(SOLO_CURATED_CLUES));
         renderHost();
         syncAllPlayers();
         break;
@@ -1033,14 +1130,15 @@ async function bootHostApp(initialApiKey) {
       case "play-again-same-players":
         for (const p of state.players) {
           p.score = 0;
-          p.tokens = 2;
+          p.tokens = p.isBot ? 0 : 2;
         }
-        startRoundWordSelection(state, 1);
+        startRoundWordSelection(state, 1, Object.keys(SOLO_CURATED_CLUES));
         renderHost();
         syncAllPlayers();
         break;
 
       case "return-to-lobby":
+        state.players = state.players.filter((p) => !p.isBot);
         for (const p of state.players) {
           p.score = 0;
           p.tokens = 2;
@@ -1458,6 +1556,13 @@ async function bootPlayerApp(apiKey, roomCode, simSlot = null) {
     }
   };
 
+  // Kontinuerlig synk-kontroll var 2.2 sekund så mobilen ALDRIG tappar synk med datorns ord eller fas!
+  const syncHeartbeatId = setInterval(() => {
+    if (connected) {
+      transport.send({ type: "PING", version: viewState?.version || 0 });
+    }
+  }, 2200);
+
   const timerId = setInterval(() => {
     if (!localDeadline) return;
     const tEl = appEl.querySelector("[data-timer-text]");
@@ -1471,6 +1576,7 @@ async function bootPlayerApp(apiKey, roomCode, simSlot = null) {
   appEl.addEventListener("change", onChange);
   appEl.addEventListener("submit", onSubmit);
   setActiveCleanup(() => {
+    clearInterval(syncHeartbeatId);
     clearInterval(timerId);
     camera.stop();
     transport.destroy();
@@ -1483,5 +1589,17 @@ async function bootPlayerApp(apiKey, roomCode, simSlot = null) {
   await transport.start();
 }
 
-// Starta spelet via lösenordslåset!
-bootGateOrRoute();
+// ============================================================================
+// ENTRYPOINT:
+// - Mobiler som skannar QR-koden (`?room=KOD`) kopplar direkt upp mot datorns upplåsta rum UTAN lösenord!
+// - Datorn som hostar (eller 1-skärmsläge utan `?room=`) låses upp med lösenordet.
+// ============================================================================
+const bootParams = new URLSearchParams(window.location.search);
+const bootRoom = (bootParams.get("room") || "").trim().toUpperCase();
+const bootSim = bootParams.get("sim") || null;
+
+if (bootRoom) {
+  bootPlayerApp(null, bootRoom, bootSim);
+} else {
+  bootGateOrRoute();
+}

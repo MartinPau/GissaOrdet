@@ -224,15 +224,13 @@ function renderSoloGuesserPanel(solo) {
           ${g.clues
             .map(
               (c) => `
-              <div class="breakdown-card" style="border-left: 4px solid ${esc(c.color.hex)}">
-                <div class="breakdown-top">
-                  <strong>Steg ${c.stage}: ${esc(c.clueWord)}</strong>
-                  <strong style="color:${esc(c.color.hex)}">${c.similarity.toFixed(1)} %</strong>
-                </div>
-                <div class="breakdown-rgb">
-                  <span class="c-red">Röd ${c.criteria.semantic}%</span> ·
-                  <span class="c-green">Grön ${c.criteria.contextual}%</span> ·
-                  <span class="c-blue">Blå ${c.criteria.relational}%</span>
+              <div class="breakdown-card" style="border-left: 5px solid ${esc(c.color.hex)}">
+                <div class="breakdown-top" style="margin-bottom:0">
+                  <strong style="display:inline-flex;align-items:center;gap:0.45rem">
+                    <span class="mini-color-swatch" style="background:${esc(c.color.hex)};box-shadow:0 0 8px ${esc(c.color.hex)}"></span>
+                    Steg ${c.stage}: ${esc(c.clueWord)}
+                  </strong>
+                  <strong>${c.similarity.toFixed(1)} %</strong>
                 </div>
               </div>
             `
@@ -402,13 +400,13 @@ function renderSoloQuestionerPanel(solo) {
             .reverse()
             .map(
               (a) => `
-              <div class="attempt-item" style="border-left: 4px solid ${esc(a.color.hex)}">
-                <div class="attempt-top">
-                  <strong>#${a.attemptNumber} ${esc(a.clueWord)}</strong>
-                  <span style="color:${esc(a.color.hex)}">${a.similarity.toFixed(1)} %</span>
-                </div>
-                <div class="attempt-rgb">
-                  🔴 ${a.criteria.semantic}% · 🟢 ${a.criteria.contextual}% · 🔵 ${a.criteria.relational}%
+              <div class="attempt-item" style="border-left: 5px solid ${esc(a.color.hex)}">
+                <div class="attempt-top" style="margin-bottom:0">
+                  <strong style="display:inline-flex;align-items:center;gap:0.45rem">
+                    <span class="mini-color-swatch" style="background:${esc(a.color.hex)}"></span>
+                    #${a.attemptNumber} ${esc(a.clueWord)}
+                  </strong>
+                  <span>${a.similarity.toFixed(1)} %</span>
                 </div>
               </div>
             `
@@ -503,16 +501,13 @@ function renderSoloLabPanel(solo) {
             .reverse()
             .map(
               (item) => `
-              <div class="sandbox-log-item" style="border-left: 4px solid ${esc(item.color.hex)}">
-                <div class="sandbox-pair">
-                  <strong>${esc(item.hiddenWord)} → ${esc(item.clueWord)}</strong>
-                  <strong style="color:${esc(item.color.hex)}">${item.similarity.toFixed(1)} %</strong>
-                </div>
-                <div class="sandbox-rgb-mini">
-                  <span class="c-red">Röd ${item.criteria.semantic}%</span> ·
-                  <span class="c-green">Grön ${item.criteria.contextual}%</span> ·
-                  <span class="c-blue">Blå ${item.criteria.relational}%</span>
-                  <div><small style="color:#cbd5e1">${esc(item.color.dominantLabel)}</small></div>
+              <div class="sandbox-log-item" style="border-left: 5px solid ${esc(item.color.hex)}">
+                <div class="sandbox-pair" style="margin-bottom:0">
+                  <strong style="display:inline-flex;align-items:center;gap:0.45rem">
+                    <span class="mini-color-swatch" style="background:${esc(item.color.hex)};box-shadow:0 0 8px ${esc(item.color.hex)}"></span>
+                    ${esc(item.hiddenWord)} → ${esc(item.clueWord)}
+                  </strong>
+                  <strong>${item.similarity.toFixed(1)} %</strong>
                 </div>
               </div>
             `

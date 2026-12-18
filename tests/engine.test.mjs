@@ -58,23 +58,32 @@ test("Svensk gissningsrättning och böjningsskydd fungerar korrekt", () => {
   assert.equal(isTooSimilarSurfaceForm("kung", "krona"), false);
 });
 
-test("RGB-primärfärgsblandning ger Röd, Grön, Blå, Lila och steglös Blålila", () => {
-  const pureRed = computeCriteriaColor({ semantic: 95, contextual: 10, relational: 10 });
-  assert.ok(pureRed.r >= 245 && pureRed.g < 45 && pureRed.b < 60, `Förväntade röd: ${pureRed.rgb}`);
+test("RGB-primärfärgsblandning ger Vit vid lika association, Röd/Grön/Blå/Lila och steglös Blålila", () => {
+  // Lika association på alla tre -> exakt Vit (#ffffff)
+  const equalWhite = computeCriteriaColor({ semantic: 84, contextual: 84, relational: 84 });
+  assert.equal(equalWhite.hex, "#ffffff", `Förväntade vit #ffffff, fick ${equalWhite.hex}`);
 
-  const pureGreen = computeCriteriaColor({ semantic: 10, contextual: 95, relational: 10 });
-  assert.ok(pureGreen.g >= 235 && pureGreen.r < 35, `Förväntade grön: ${pureGreen.rgb}`);
+  // Mer semantisk än övriga -> mer Röd relativt de andra färgerna
+  const moreRed = computeCriteriaColor({ semantic: 92, contextual: 55, relational: 55 });
+  assert.equal(moreRed.r, 255);
+  assert.ok(moreRed.r > moreRed.g + 80 && moreRed.g === moreRed.b);
 
-  const pureBlue = computeCriteriaColor({ semantic: 10, contextual: 10, relational: 95 });
-  assert.ok(pureBlue.b >= 245 && pureBlue.r < 45, `Förväntade blå: ${pureBlue.rgb}`);
+  const pureRed = computeCriteriaColor({ semantic: 95, contextual: 5, relational: 5 });
+  assert.ok(pureRed.r === 255 && pureRed.g < 15 && pureRed.b < 15, `Förväntade röd: ${pureRed.rgb}`);
 
-  const equalPurple = computeCriteriaColor({ semantic: 90, contextual: 10, relational: 90 });
-  assert.ok(equalPurple.r >= 230 && equalPurple.b >= 230 && equalPurple.g < 110, `Förväntade lila: ${equalPurple.rgb}`);
+  const pureGreen = computeCriteriaColor({ semantic: 5, contextual: 95, relational: 5 });
+  assert.ok(pureGreen.g === 255 && pureGreen.r < 15 && pureGreen.b < 15, `Förväntade grön: ${pureGreen.rgb}`);
 
-  const blueLeaningPurple = computeCriteriaColor({ semantic: 68, contextual: 10, relational: 92 });
+  const pureBlue = computeCriteriaColor({ semantic: 5, contextual: 5, relational: 95 });
+  assert.ok(pureBlue.b === 255 && pureBlue.r < 15 && pureBlue.g < 15, `Förväntade blå: ${pureBlue.rgb}`);
+
+  const equalPurple = computeCriteriaColor({ semantic: 90, contextual: 5, relational: 90 });
+  assert.ok(equalPurple.r === 255 && equalPurple.b === 255 && equalPurple.g < 15, `Förväntade lila: ${equalPurple.rgb}`);
+
+  const blueLeaningPurple = computeCriteriaColor({ semantic: 68, contextual: 5, relational: 92 });
   assert.equal(blueLeaningPurple.b, 255);
   assert.ok(
-    blueLeaningPurple.r > pureBlue.r + 70 && blueLeaningPurple.r < equalPurple.r - 30,
+    blueLeaningPurple.r > pureBlue.r + 90 && blueLeaningPurple.r < equalPurple.r - 40,
     `Förväntade 'mer blå än lila': ${blueLeaningPurple.rgb}`
   );
 
@@ -287,4 +296,35 @@ test("Krypterat valv nekar fel lösenord och renderar lås- och 1-spelarvyer", a
   });
   assert.ok(soloHtml.includes("1 SPELARE"));
   assert.ok(soloHtml.includes("Gissa Ordet (mot AI)"));
+});
+
+test("1 ansluten mobil får synkad AI-motståndare, lätta paket (<1.5 KB) och inga läckta delprocent", () => {
+  const state = createInitialGameState("SYNC1");
+  registerOrUpdatePlayer(state, {
+    id: "mobile1",
+    name: "Martin",
+    avatar: "data:image/jpeg;base64," + "A".repeat(8000)
+  });
+
+  startRoundWordSelection(state, 1, ["krona", "lås"]);
+  assert.equal(state.players.length, 2, "Ska automatiskt lägga till 1 synkad AI-motståndare");
+  const bot = state.players.find((p) => p.isBot);
+  assert.ok(bot && state.selectedWords[bot.id], "AI-motståndaren ska direkt låsa sitt ord");
+
+  const mobilePacket = JSON.stringify(buildPlayerViewState(state, "mobile1"));
+  assert.ok(mobilePacket.length < 1500, `WebRTC-paketet ska vara litet (<1.5 KB), var ${mobilePacket.length} B`);
+
+  const radarSvg = renderAssociationRadarSvg({
+    clues: [
+      {
+        stage: 1,
+        clueWord: "kung",
+        similarity: 92.4,
+        criteria: { semantic: 71, contextual: 83, relational: 94 },
+        color: computeCriteriaColor({ semantic: 71, contextual: 83, relational: 94 })
+      }
+    ],
+    threshold: 90
+  });
+  assert.ok(!radarSvg.includes("71%") && !radarSvg.includes("83%") && !radarSvg.includes("94%"), "Inga individuella delprocent får visas i grafen");
 });

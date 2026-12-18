@@ -1,5 +1,6 @@
 /**
  * Mobilvy (Player Controller) som öppnas i spelarnas mobiler när de skannar QR-koden.
+ * Kräver inget lösenord – mobilen kopplar direkt upp mot det upplåsta rummet på datorn!
  */
 
 import { PHASES } from "./game.js";
@@ -37,7 +38,7 @@ export function renderPlayerScreen({
   hideSecretWord,
   pickedWordDraft
 }) {
-  const me = viewState?.me;
+  const me = viewState?.me ? { ...viewState.me, avatar: draftAvatar } : null;
   const headerBar = `
     <header class="mobile-topbar">
       <div class="mobile-brand">
@@ -46,7 +47,7 @@ export function renderPlayerScreen({
       </div>
       <div class="mobile-conn-pill ${connected ? "is-online" : "is-connecting"}">
         <span class="conn-dot"></span>
-        <span>${connected ? `Rum ${esc(roomCode)}` : `Ansluter ${esc(roomCode)}...`}</span>
+        <span>${connected ? `Synkad · Rum ${esc(roomCode)}` : `Ansluter ${esc(roomCode)}...`}</span>
       </div>
     </header>
   `;
@@ -105,10 +106,9 @@ function renderRegistrationCard({
       <div class="card-eyebrow">RUM ${esc(roomCode)} · SPELARPROFIL</div>
       <h2>${isUpdate ? "Uppdatera din profil" : "Gå med i spelet"}</h2>
       <p class="mobile-sub">
-        Skriv ditt namn och ta en selfie med mobilkameran som din avatar på storskärmen!
+        Skriv ditt namn och ta en selfie med mobilkameran som din avatar på datorskärmen!
       </p>
 
-      <!-- Kamera / Avatar-cirkel -->
       <div class="selfie-stage">
         <div class="selfie-circle-frame ${cameraOpen ? "is-live" : ""}">
           ${
@@ -165,7 +165,7 @@ function renderRegistrationCard({
             name="playerName"
             type="text"
             maxlength="18"
-            placeholder="t.ex. Marcus"
+            placeholder="t.ex. Martin"
             value="${esc(draftName || "")}"
             required
           />
@@ -174,7 +174,7 @@ function renderRegistrationCard({
         <button type="submit" class="btn btn-primary btn-xl btn-block" ${!connected ? "disabled" : ""}>
           ${
             !connected
-              ? "Väntar på kontakt med datorn..."
+              ? `Ansluter till rum ${esc(roomCode)} på datorn...`
               : isUpdate
                 ? "Spara profil ✓"
                 : "Registrera mig i spelet →"
@@ -185,11 +185,11 @@ function renderRegistrationCard({
           !connected
             ? `
             <div class="mobile-offline-escape">
-              <button type="button" class="btn btn-ghost btn-sm btn-block" data-action="retry-host-connect">
-                🔄 Försök ansluta till rum ${esc(roomCode)} igen
-              </button>
-              <button type="button" class="btn btn-secondary btn-lg btn-block" data-action="switch-to-solo">
-                🕹️ Spela 1-spelarläge på mobilen istället →
+              <p class="muted-note" style="margin:0; text-align:center">
+                Kontrollera att spelet är upplåst på datorn och att rumskoden uppe på datorskärmen är <strong>${esc(roomCode)}</strong>.
+              </p>
+              <button type="button" class="btn btn-secondary btn-sm btn-block" data-action="retry-host-connect">
+                🔄 Försök ansluta igen
               </button>
             </div>
           `
@@ -240,9 +240,9 @@ function renderActiveGameMobile({
       stageCard = `
         <section class="glass-card mobile-card centered-text">
           <div class="big-check-badge">✓</div>
-          <h2>Du är registrerad!</h2>
+          <h2>Du är med i rum ${esc(viewState.roomCode)}!</h2>
           <p class="mobile-sub">
-            Din avatar syns nu på datorskärmen. Invänta att värden startar matchen (${viewState.players.length} spelare i lobbyn).
+            Din bild syns nu på datorskärmen. Klicka på <strong>Starta</strong> på datorn när ni är redo (fungerar även om bara du är ansluten – då möter du en synkad AI-motståndare!).
           </p>
         </section>
       `;
@@ -302,7 +302,7 @@ function renderMobileSandbox({ sandboxResult, pendingBusy, threshold }) {
       <div class="card-eyebrow">ÖVNINGSLÄGE · SANDBOX</div>
       <h2>Testa AI-likhet (${threshold} %)</h2>
       <p class="mobile-sub">
-        Prova valfria svenska ordpar för att känna på hur <strong>Gemini Decision 2</strong> poängsätter och färglägger associationer!
+        Prova valfria svenska ordpar – noden dyker upp direkt på datorskärmen med sitt avstånd och sin RGB-färg!
       </p>
 
       <form data-form="mobile-sandbox-test" class="mobile-form">
@@ -324,14 +324,11 @@ function renderMobileSandbox({ sandboxResult, pendingBusy, threshold }) {
           ? `
           <div class="mobile-eval-result" style="border-color:${esc(sandboxResult.color.hex)}">
             <div class="eval-top">
-              <span>${esc(sandboxResult.hiddenWord)} → <strong>${esc(sandboxResult.clueWord)}</strong></span>
-              <strong class="eval-pct" style="color:${esc(sandboxResult.color.hex)}">${sandboxResult.similarity.toFixed(1)} %</strong>
-            </div>
-            <div class="eval-mix-label">${esc(sandboxResult.color.dominantLabel)}</div>
-            <div class="rgb-bars">
-              <div class="rgb-bar-row"><span>🔴 Semantisk</span><strong>${sandboxResult.criteria.semantic}%</strong></div>
-              <div class="rgb-bar-row"><span>🟢 Samförekomst</span><strong>${sandboxResult.criteria.contextual}%</strong></div>
-              <div class="rgb-bar-row"><span>🔵 Relationell</span><strong>${sandboxResult.criteria.relational}%</strong></div>
+              <span style="display:inline-flex;align-items:center;gap:0.5rem">
+                <span class="mini-color-swatch" style="width:16px;height:16px;background:${esc(sandboxResult.color.hex)};box-shadow:0 0 10px ${esc(sandboxResult.color.hex)}"></span>
+                ${esc(sandboxResult.hiddenWord)} → <strong>${esc(sandboxResult.clueWord)}</strong>
+              </span>
+              <strong class="eval-pct">${sandboxResult.similarity.toFixed(1)} %</strong>
             </div>
           </div>
         `
@@ -370,7 +367,7 @@ function renderMobileWordSelection({ viewState, pickedWordDraft, hideSecretWord 
       <div class="card-eyebrow">RUNDA ${viewState.round} · VÄLJ 1 AV 5 ORD</div>
       <h2>Välj ditt Gömda Ord</h2>
       <p class="mobile-sub">
-        Välj det substantiv du tror blir svårast för de andra att gissa när du tvingas ge ledtrådar på minst <strong>${viewState.settings.threshold} %</strong>!
+        Välj det substantiv du vill gömma i denna runda (du kommer tvingas ge ledtrådar som når minst <strong>${viewState.settings.threshold} %</strong>)!
       </p>
 
       <div class="envelope-words-list">
@@ -414,7 +411,6 @@ function renderMobileTurn({ viewState, pendingBusy, hideSecretWord }) {
       ? `<div class="mobile-timer-bar" data-deadline="${viewState.phaseDeadline}">⏱ Tid kvar: <strong data-timer-text>${timerStr}</strong></div>`
       : "";
 
-  // TURN_REVEAL på mobilen
   if (viewState.phase === PHASES.TURN_REVEAL) {
     const res = turn.result;
     const solved = res?.outcome === "SOLVED";
@@ -426,17 +422,15 @@ function renderMobileTurn({ viewState, pendingBusy, hideSecretWord }) {
           <span class="vault-label">DET GÖMDA ORDET VAR:</span>
           <strong class="vault-word">${esc((turn.hiddenWord || "").toUpperCase())}</strong>
         </div>
-        <p class="mobile-sub">Se hela RGB-analysen och poängen på storskärmen!</p>
+        <p class="mobile-sub">Se noderna och poängen på datorskärmen!</p>
       </section>
     `;
   }
 
-  // Om JAG är ORDGIVARE denna tur
   if (turn.isQuestioner) {
     return renderQuestionerConsole({ viewState, turn, timerBadge, pendingBusy, hideSecretWord });
   }
 
-  // Annars är JAG GISSARE denna tur
   return renderGuesserConsole({ viewState, turn, timerBadge, pendingBusy });
 }
 
@@ -486,7 +480,7 @@ function renderQuestionerConsole({ viewState, turn, timerBadge, pendingBusy, hid
             ? `
             <div class="mobile-wait-box">
               <strong>Ledtråd låst: "${esc(turn.lockedClues.at(-1)?.clueWord)}" (${turn.lockedClues.at(-1)?.similarity.toFixed(1)} %)</strong>
-              <p>Motståndarna gissar nu i sina mobiler... Håll masken!</p>
+              <p>Motståndarna gissar nu... Se noden på datorskärmen!</p>
             </div>
           `
             : `
@@ -506,13 +500,13 @@ function renderQuestionerConsole({ viewState, turn, timerBadge, pendingBusy, hid
               .reverse()
               .map(
                 (a) => `
-                <div class="attempt-item" style="border-left: 4px solid ${esc(a.color.hex)}">
-                  <div class="attempt-top">
-                    <strong>#${a.attemptNumber} ${esc(a.clueWord)}</strong>
-                    <span style="color:${esc(a.color.hex)}">${a.similarity.toFixed(1)} %</span>
-                  </div>
-                  <div class="attempt-rgb">
-                    🔴 ${a.criteria.semantic}% · 🟢 ${a.criteria.contextual}% · 🔵 ${a.criteria.relational}%
+                <div class="attempt-item" style="border-left: 5px solid ${esc(a.color.hex)}">
+                  <div class="attempt-top" style="margin-bottom:0">
+                    <strong style="display:inline-flex;align-items:center;gap:0.45rem">
+                      <span class="mini-color-swatch" style="background:${esc(a.color.hex)}"></span>
+                      #${a.attemptNumber} ${esc(a.clueWord)}
+                    </strong>
+                    <span>${a.similarity.toFixed(1)} %</span>
                   </div>
                 </div>
               `
@@ -535,9 +529,12 @@ function renderGuesserConsole({ viewState, turn, timerBadge, pendingBusy }) {
             .map(
               (c) => `
               <div class="mobile-clue-pill" style="border-color:${esc(c.color.hex)}">
-                <span class="mc-stage">STEG ${c.stage}</span>
+                <span style="display:inline-flex;align-items:center;gap:0.45rem">
+                  <span class="mini-color-swatch" style="width:14px;height:14px;background:${esc(c.color.hex)};box-shadow:0 0 8px ${esc(c.color.hex)}"></span>
+                  <span class="mc-stage">STEG ${c.stage}</span>
+                </span>
                 <strong class="mc-word">${esc(c.clueWord)}</strong>
-                <span class="mc-pct" style="color:${esc(c.color.hex)}">${c.similarity.toFixed(1)} %</span>
+                <span class="mc-pct">${c.similarity.toFixed(1)} %</span>
               </div>
             `
             )
@@ -551,9 +548,9 @@ function renderGuesserConsole({ viewState, turn, timerBadge, pendingBusy }) {
       <section class="glass-card mobile-card">
         <div class="role-banner role-guesser">GISSARE · STEG ${turn.stage} AV 3</div>
         ${timerBadge}
-        <h3>${esc(turn.questionerName)} skriver en ledtråd...</h3>
+        <h3>${esc(turn.questionerName)} tar fram en ledtråd...</h3>
         <p class="mobile-sub">
-          Titta på frågetecknet på datorskärmen! Så fort en ledtråd når <strong>${viewState.settings.threshold} %</strong> kan du gissa här.
+          Titta på frågetecknet på datorskärmen! Så fort en ledtråd låses in kan du gissa här på mobilen.
         </p>
         ${cluesHtml}
       </section>
@@ -570,7 +567,6 @@ function renderGuesserConsole({ viewState, turn, timerBadge, pendingBusy }) {
     `;
   }
 
-  // GUESS_STAGE
   if (turn.myStageGuess) {
     return `
       <section class="glass-card mobile-card centered-text">
@@ -581,7 +577,7 @@ function renderGuesserConsole({ viewState, turn, timerBadge, pendingBusy }) {
           <span>Du gissade:</span>
           <strong>${turn.myStageGuess.guesses.map(esc).join(" / ")}</strong>
         </div>
-        <p class="muted-note">Inväntar övriga spelare...</p>
+        <p class="muted-note">Titta på datorskärmen för resultatet...</p>
       </section>
     `;
   }
@@ -594,11 +590,11 @@ function renderGuesserConsole({ viewState, turn, timerBadge, pendingBusy }) {
 
       <form data-form="submit-guess" class="mobile-form">
         <div class="form-group">
-          <label>Din gissning på det Gömda Ordet (substantiv)</label>
+          <label>Gissa ${esc(turn.questionerName)}s Gömda Ord</label>
           <input
             type="text"
             name="guess1"
-            placeholder="Skriv det gömda ordet..."
+            placeholder="Skriv det gömda substantivet..."
             autocomplete="off"
             autocapitalize="off"
             required

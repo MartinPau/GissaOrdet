@@ -1,13 +1,10 @@
 /**
  * Interaktiv SVG-associationsgraf med stort frågetecken (?) i mitten.
  *
- * Visualiserar varje ledtråd med:
- *  1. Radiellt avstånd från ?-cirkeln utifrån numerisk association (0 % = längst ut, >=90 % = nära ? innanför 90 %-ringen).
- *  2. Steglös RGB-primärfärgsblandning på BÅDE bubblan och sträcket in till frågetecknet:
- *     - Röd  = Semantisk närhet (definition, synonym, motsatsord)
- *     - Grön = Kontextuell samförekomst (vardag, uttryck, plats)
- *     - Blå  = Relationell struktur (kategori/exempel, del/helhet, orsak/verkan)
- *     Blandningar som Röd+Blå -> Lila, mer Blå än Röd -> Blålila, Röd+Grön -> Bärnsten, Grön+Blå -> Turkos sker automatiskt!
+ * - Avstånd från ? visar den totala numeriska associationen (0 % längst ut, >=90 % nära ?).
+ * - Färgen på BÅDE noden och sträcket är en steglös RGB-gradient (Röd = Semantisk, Grön = Samförekomst,
+ *   Blå = Relationell, Lika mycket av alla tre = Vit).
+ * - Inga individuella delprocent visas numeriskt – färgen är den enda ledtråden till associationstypen!
  */
 
 import { similarityToRadialFraction } from "./color.js";
@@ -20,19 +17,8 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-// Fasta harmoniska vinklar runt ?-cirkeln så att upp till 8 bubblor aldrig krockar
 const STAGE_ANGLES_DEG = [-60, 55, 175, -125, 0, 115, -160, 25];
 
-/**
- * Renderar hela SVG-konstellationen som en sträng.
- *
- * @param {object} opts
- * @param {Array}  opts.clues - [{ stage, clueWord, similarity, criteria, color, isGhost, labelPrefix }]
- * @param {number} opts.threshold - t.ex. 90
- * @param {string|null} opts.revealedWord - null under spel (visar "?"), eller det gömda ordet vid TURN_REVEAL
- * @param {string} opts.centerSubtitle - valfri liten etikett under ? / ordet
- * @param {boolean} opts.isAnalyzing - om AI-domaren just nu utvärderar ett ord
- */
 export function renderAssociationRadarSvg({
   clues = [],
   threshold = 90,
@@ -43,8 +29,8 @@ export function renderAssociationRadarSvg({
   const size = 760;
   const cx = size / 2;
   const cy = size / 2;
-  const coreRadius = 66;     // Frågetecknets cirkel i mitten
-  const maxOrbitRadius = 318; // Yttersta 0%-ringen
+  const coreRadius = 66;
+  const maxOrbitRadius = 318;
 
   const fracToRadius = (frac) =>
     coreRadius + frac * (maxOrbitRadius - coreRadius);
@@ -55,7 +41,6 @@ export function renderAssociationRadarSvg({
   const ring25R = fracToRadius(similarityToRadialFraction(25, threshold));
   const ring0R = fracToRadius(similarityToRadialFraction(0, threshold));
 
-  // Beräkna position för varje bubbla
   const nodes = clues.map((clue, idx) => {
     const angleDeg =
       clue.angleDeg !== undefined
@@ -67,8 +52,6 @@ export function renderAssociationRadarSvg({
 
     const x = cx + Math.cos(rad) * distR;
     const y = cy + Math.sin(rad) * distR;
-
-    // Startpunkt på ?-cirkelns ytterkant så att sträcket går rent från cirkelns kant till bubblan
     const x0 = cx + Math.cos(rad) * coreRadius;
     const y0 = cy + Math.sin(rad) * coreRadius;
 
@@ -80,8 +63,8 @@ export function renderAssociationRadarSvg({
       x0,
       y0,
       distR,
-      hex: clue.color?.hex || "#64748b",
-      glow: clue.color?.glow || "rgba(100,116,139,0.45)"
+      hex: clue.color?.hex || "#94a3b8",
+      textColor: clue.color?.textColor || "#ffffff"
     };
   });
 
@@ -110,10 +93,8 @@ export function renderAssociationRadarSvg({
   `;
 
   const ringsMarkup = `
-    <!-- Bakgrundsskiva -->
     <circle cx="${cx}" cy="${cy}" r="${maxOrbitRadius + 24}" fill="url(#radarBgGrad)" stroke="rgba(148,163,184,0.14)" stroke-width="1.5"/>
 
-    <!-- Avståndsringar: 0%, 25%, 50%, 75% -->
     <circle cx="${cx}" cy="${cy}" r="${ring0R.toFixed(1)}" fill="none" stroke="rgba(148,163,184,0.13)" stroke-width="1"/>
     <text x="${cx}" y="${(cy - ring0R + 15).toFixed(1)}" text-anchor="middle" class="radar-ring-label">0 %</text>
 
@@ -126,7 +107,6 @@ export function renderAssociationRadarSvg({
     <circle cx="${cx}" cy="${cy}" r="${ring75R.toFixed(1)}" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="1" stroke-dasharray="4 5"/>
     <text x="${cx}" y="${(cy - ring75R + 14).toFixed(1)}" text-anchor="middle" class="radar-ring-label">75 %</text>
 
-    <!-- Tröskelring (${threshold} %) nära frågetecknet -->
     <circle cx="${cx}" cy="${cy}" r="${ring90R.toFixed(1)}"
       fill="rgba(250, 204, 21, 0.035)"
       stroke="rgba(250, 204, 21, 0.62)"
@@ -138,67 +118,57 @@ export function renderAssociationRadarSvg({
     </g>
   `;
 
-  // Sträcken in till frågetecknet (renderas under bubblorna)
   const linesMarkup = nodes
     .map((node) => {
-      const opacity = node.isGhost ? 0.42 : 0.95;
-      const strokeW = node.isGhost ? 2 : 4.5;
+      const opacity = node.isGhost ? 0.45 : 0.96;
+      const strokeW = node.isGhost ? 2.2 : 4.6;
       const dash = node.isGhost ? `stroke-dasharray="5 5"` : "";
       return `
         <g class="radar-beam-group" opacity="${opacity}">
-          <!-- Yttre färgglöd på sträcket -->
           <line x1="${node.x0.toFixed(1)}" y1="${node.y0.toFixed(1)}"
                 x2="${node.x.toFixed(1)}" y2="${node.y.toFixed(1)}"
                 stroke="${node.hex}" stroke-width="${strokeW + 6}" stroke-linecap="round"
-                opacity="0.26" filter="url(#neonGlow)"/>
-          <!-- Huvudsträcket i exakt blandad primärfärg -->
+                opacity="0.3" filter="url(#neonGlow)"/>
           <line x1="${node.x0.toFixed(1)}" y1="${node.y0.toFixed(1)}"
                 x2="${node.x.toFixed(1)}" y2="${node.y.toFixed(1)}"
                 stroke="${node.hex}" stroke-width="${strokeW}" stroke-linecap="round" ${dash}/>
-          <!-- Liten fästpunkt på frågetecknets cirkelkant -->
           <circle cx="${node.x0.toFixed(1)}" cy="${node.y0.toFixed(1)}" r="${node.isGhost ? 3.5 : 5.5}" fill="${node.hex}" filter="url(#neonGlow)"/>
         </g>
       `;
     })
     .join("");
 
-  // Bubblorna
   const bubblesMarkup = nodes
     .map((node) => {
       const wordText = escapeHtml(node.clueWord);
       const pctText = `${Number(node.similarity).toFixed(1)} %`;
       const stageTag = escapeHtml(
-        node.labelPrefix || (node.stage ? `STEG ${node.stage}` : "TEST")
+        node.labelPrefix || (node.stage ? `STEG ${node.stage}` : "NOD")
       );
-      const bubbleR = node.isGhost ? 30 : 44;
+      const bubbleR = node.isGhost ? 31 : 45;
       const fontSize = wordText.length > 11 ? 12.5 : wordText.length > 8 ? 14 : 16;
-      const c = node.criteria || { semantic: 0, contextual: 0, relational: 0 };
 
       return `
         <g class="radar-bubble-node ${node.isGhost ? "is-ghost" : ""}"
            transform="translate(${node.x.toFixed(1)}, ${node.y.toFixed(1)})">
-          <title>${wordText} (${pctText}) — Röd/Semantisk: ${c.semantic}% | Grön/Samförekomst: ${c.contextual}% | Blå/Relationell: ${c.relational}%</title>
+          <title>${wordText} (${pctText})</title>
           <!-- Yttre färgad halo -->
-          <circle r="${bubbleR + 7}" fill="${node.hex}" opacity="${node.isGhost ? 0.14 : 0.24}" filter="url(#neonGlow)"/>
-          <!-- Bubblans kropp i den blandade RGB-färgen -->
-          <circle r="${bubbleR}" fill="#0d1426" stroke="${node.hex}" stroke-width="${node.isGhost ? 2.2 : 3.8}" filter="url(#softShadow)"/>
-          <circle r="${bubbleR - 2}" fill="${node.hex}" opacity="${node.isGhost ? 0.18 : 0.28}"/>
+          <circle r="${bubbleR + 8}" fill="${node.hex}" opacity="${node.isGhost ? 0.16 : 0.3}" filter="url(#neonGlow)"/>
+          <!-- Fylld RGB-nod så att t.ex. Vit (#ffffff), Röd, Grön, Blå och alla mellantoner syns tydligt! -->
+          <circle r="${bubbleR}" fill="${node.hex}" fill-opacity="${node.isGhost ? 0.55 : 0.88}" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2" filter="url(#softShadow)"/>
 
-          <!-- Steg-etikett ovanpå bubblan -->
-          <rect x="-30" y="${-bubbleR - 11}" width="60" height="17" rx="8.5" fill="#0c1222" stroke="${node.hex}" stroke-width="1.4"/>
-          <text x="0" y="${-bubbleR + 1}" text-anchor="middle" fill="#f8fafc" font-size="9.5" font-weight="700" letter-spacing="0.06em">${stageTag}</text>
+          <!-- Steg-etikett ovanpå noden -->
+          <rect x="-30" y="${-bubbleR - 12}" width="60" height="17" rx="8.5" fill="#0b1020" stroke="${node.hex}" stroke-width="1.5"/>
+          <text x="0" y="${-bubbleR}" text-anchor="middle" fill="#f8fafc" font-size="9.5" font-weight="700" letter-spacing="0.06em">${stageTag}</text>
 
-          <!-- Ledtrådsordet -->
-          <text x="0" y="-2" text-anchor="middle" fill="#ffffff" font-size="${fontSize}" font-weight="800">${wordText}</text>
-
-          <!-- Numerisk procent -->
-          <text x="0" y="17" text-anchor="middle" fill="#f8fafc" opacity="0.95" font-size="12.5" font-weight="700">${pctText}</text>
+          <!-- Ledtrådsordet & total procent (inga delprocent!) -->
+          <text x="0" y="-2" text-anchor="middle" fill="${node.textColor}" font-size="${fontSize}" font-weight="900">${wordText}</text>
+          <text x="0" y="17" text-anchor="middle" fill="${node.textColor}" opacity="0.92" font-size="12.5" font-weight="800">${pctText}</text>
         </g>
       `;
     })
     .join("");
 
-  // Centrala frågetecknet (?) eller avslöjat ord i mitten
   const displayWord = revealedWord ? escapeHtml(revealedWord.toUpperCase()) : "?";
   const centerWordSize = !revealedWord
     ? 64
@@ -251,36 +221,38 @@ export function renderAssociationRadarSvg({
 }
 
 /**
- * Renderar den tydliga färgnyckeln för primärfärgerna (Röd, Grön, Blå + blandfärger).
+ * Visar enbart vad RGB-axlarna och vit färg betyder – inga siffror avslöjas per ord.
  */
 export function renderColorLegendHtml() {
   return `
-    <div class="rgb-legend-bar" aria-label="Färgnyckel för AI-kriterierna">
+    <div class="rgb-legend-bar" aria-label="Färgnyckel för RGB-skalan">
       <div class="rgb-legend-item">
         <span class="rgb-dot dot-red"></span>
         <div>
-          <strong>Röd · Semantisk närhet</strong>
-          <small>Definition, synonym &amp; motsatsord</small>
+          <strong>Röd · Semantisk</strong>
+          <small>Definition &amp; motsats</small>
         </div>
       </div>
       <div class="rgb-legend-item">
         <span class="rgb-dot dot-green"></span>
         <div>
           <strong>Grön · Samförekomst</strong>
-          <small>Vardagsmeningar, uttryck &amp; plats</small>
+          <small>Vardag &amp; kontext</small>
         </div>
       </div>
       <div class="rgb-legend-item">
         <span class="rgb-dot dot-blue"></span>
         <div>
-          <strong>Blå · Relationell struktur</strong>
-          <small>Kategori, del–helhet &amp; orsak–verkan</small>
+          <strong>Blå · Relationell</strong>
+          <small>Kategori &amp; del–helhet</small>
         </div>
       </div>
-      <div class="rgb-legend-mixes">
-        <span class="mix-chip mix-purple" title="Lika hög Röd + Blå">Lila = Röd + Blå</span>
-        <span class="mix-chip mix-amber" title="Lika hög Röd + Grön">Guld = Röd + Grön</span>
-        <span class="mix-chip mix-cyan" title="Lika hög Grön + Blå">Turkos = Grön + Blå</span>
+      <div class="rgb-legend-item">
+        <span class="rgb-dot" style="background:#ffffff; box-shadow:0 0 10px #ffffff"></span>
+        <div>
+          <strong>Vit · Lika av alla tre</strong>
+          <small>Blandas steglöst i RGB</small>
+        </div>
       </div>
     </div>
   `;

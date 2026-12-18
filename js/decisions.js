@@ -502,10 +502,7 @@ export async function generateSoloAiGuesses({ apiKey, lockedClues, previousGuess
   }
 
   const clueDesc = lockedClues
-    .map(
-      (c) =>
-        `Steg ${c.stage}: "${c.clueWord}" (${c.similarity.toFixed(1)} % – ${c.color.dominantLabel})`
-    )
+    .map((c) => `Steg ${c.stage}: "${c.clueWord}" (${c.similarity.toFixed(1)} %)`)
     .join("; ");
 
   const prompt = [

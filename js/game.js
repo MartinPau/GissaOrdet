@@ -1,10 +1,11 @@
 /**
  * Spelmotor & tillståndsmaskin för Gissa Ordet (Devil's Plan: Hidden Word – Svensk utgåva).
  *
- * Hanterar hela spelcykeln deterministiskt på Hosten och skapar sanerade vyer för:
- *  - Storskärmen (Host) – avslöjar ALDRIG det gömda ordet eller underkända <90 %-försök förrän turen är slut!
+ * Hanterar hela spelcykeln deterministiskt på Hosten och skapar lätta (<1 KB), säkra vyer för:
+ *  - Storskärmen (Host) – avslöjar aldrig det gömda ordet eller <90 %-försök under pågående tur.
  *  - Varje enskild spelares mobil – visar spelarens egna 5 kuvertord, egna valda gömda ord,
  *    ordgivarens privata försökshistorik, eller gissarens inmatning + Pollett (extra gissning).
+ *  - Stödjer även en synkad AI-motståndare om man vill testspela med bara 1 ansluten mobil mot datorn!
  */
 
 import { computeCriteriaColor } from "./color.js";
@@ -27,71 +28,102 @@ export const PHASES = {
   GAME_OVER: "GAME_OVER"
 };
 
-// Poängtabell i Runda 1 (multipliceras med 2× i Runda 2!)
 export const BASE_GUESSER_POINTS = { 1: 6, 2: 3, 3: 1 };
 export const BASE_QUESTIONER_SURVIVE_POINTS = { 1: 1, 2: 2, 3: 3 };
 
 export function createInitialGameState(roomCode) {
   return {
     roomCode,
+    version: 1,
     phase: PHASES.LOBBY,
     settings: {
-      threshold: 90,        // 90 % i vår version (95 % i tv-serien)
-      clueSeconds: 120,     // 2 min per ledtrådssteg
-      guessSeconds: 45,     // 45 sek gissningstid
-      maxAttempts: 10,      // Max 10 försök per steg
-      totalRounds: 2,       // 2 rundor (Runda 2 = 2× poäng)
-      enableSandbox: true,  // Valfri Sandbox innan Runda 1
-      demoMode: false       // Kan slås på om man saknar API-nyckel
+      threshold: 90,
+      clueSeconds: 120,
+      guessSeconds: 45,
+      maxAttempts: 10,
+      totalRounds: 2,
+      enableSandbox: true,
+      demoMode: false
     },
-    players: [],            // [{ id, name, avatar, score, tokens, connected, joinedAt }]
-    usedWords: [],          // Alla ord som redan delats ut i tidigare rundor
+    players: [],            // [{ id, name, avatar, isBot, score, tokens, connected, joinedAt }]
+    usedWords: [],
     round: 1,
-    envelopes: {},          // playerId -> [5 svenska substantiv]
-    selectedWords: {},      // playerId -> valt gömt ord för aktuell runda
-    turnOrder: [],          // [playerId, ...] slumpad turordning för aktuell runda
+    envelopes: {},
+    selectedWords: {},
+    turnOrder: [],
     turnIndex: 0,
-    turn: null,             // Aktuell tur-data
-    sandboxFeed: [],        // Senaste publika/egna tester i Sandbox-fasen (utan hemliga matchord)
-    history: [],            // Avslutade turer i matchen
-    phaseDeadline: null     // Timestamp (ms) för nedräkning
+    turn: null,
+    sandboxFeed: [],
+    history: [],
+    phaseDeadline: null
   };
 }
 
-export function registerOrUpdatePlayer(state, { id, name, avatar }) {
+export function bumpVersion(state) {
+  state.version = (state.version || 1) + 1;
+}
+
+export function registerOrUpdatePlayer(state, { id, name, avatar, isBot = false }) {
   const cleanName = (name || "").trim().slice(0, 20) || "Spelare";
+  // Om en riktig andra spelare går med i lobbyn, ta bort eventuell temporär AI-motståndare
+  if (!isBot && state.phase === PHASES.LOBBY) {
+    const humanCount = state.players.filter((p) => !p.isBot && p.id !== id).length;
+    if (humanCount >= 1) {
+      state.players = state.players.filter((p) => !p.isBot);
+    }
+  }
+
   const existing = state.players.find((p) => p.id === id);
   if (existing) {
     existing.name = cleanName;
     if (avatar) existing.avatar = avatar;
     existing.connected = true;
+    bumpVersion(state);
     return existing;
   }
   const player = {
     id,
     name: cleanName,
     avatar: avatar || null,
+    isBot: Boolean(isBot),
     score: 0,
-    tokens: 2, // 2 Polletter per match för att låsa upp en extra gissning (max 1 per gömt ord)
+    tokens: isBot ? 0 : 2,
     connected: true,
     joinedAt: Date.now()
   };
   state.players.push(player);
+  bumpVersion(state);
   return player;
+}
+
+export function ensureBotOpponentIfSingleHuman(state) {
+  const humans = state.players.filter((p) => !p.isBot);
+  const bots = state.players.filter((p) => p.isBot);
+  if (humans.length === 1 && bots.length === 0) {
+    registerOrUpdatePlayer(state, {
+      id: "bot_ai_opponent",
+      name: "AI-Motståndare",
+      avatar: null,
+      isBot: true
+    });
+  }
 }
 
 export function removePlayerInLobby(state, playerId) {
   if (state.phase !== PHASES.LOBBY) return;
   state.players = state.players.filter((p) => p.id !== playerId);
+  bumpVersion(state);
 }
 
 export function startSandboxPhase(state) {
   state.phase = PHASES.SANDBOX;
   state.sandboxFeed = [];
   state.phaseDeadline = null;
+  bumpVersion(state);
 }
 
-export function startRoundWordSelection(state, roundNumber = 1) {
+export function startRoundWordSelection(state, roundNumber = 1, preferredBotWords = []) {
+  ensureBotOpponentIfSingleHuman(state);
   state.round = roundNumber;
   state.phase = PHASES.WORD_SELECTION;
   state.selectedWords = {};
@@ -105,7 +137,17 @@ export function startRoundWordSelection(state, roundNumber = 1) {
     state.usedWords.push(...words);
   }
 
-  // Slumpa turordningen för denna runda
+  // Om det finns en AI-bot i rummet, låt den direkt välja ett av sina 5 ord!
+  const prefSet = new Set(preferredBotWords.map(normalizeSwedishWord));
+  for (const p of state.players) {
+    if (p.isBot) {
+      const env = envelopes[p.id] || [];
+      const pick = env.find((w) => prefSet.has(normalizeSwedishWord(w))) || env[0];
+      if (pick) state.selectedWords[p.id] = pick;
+    }
+  }
+
+  // Slumpa turordningen (men om 1 människa + 1 bot i Runda 1: låt människan eller boten variera naturligt)
   const order = [...playerIds];
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -114,6 +156,7 @@ export function startRoundWordSelection(state, roundNumber = 1) {
   state.turnOrder = order;
   state.turnIndex = 0;
   state.phaseDeadline = null;
+  bumpVersion(state);
 }
 
 export function selectPlayerHiddenWord(state, playerId, word) {
@@ -124,6 +167,7 @@ export function selectPlayerHiddenWord(state, playerId, word) {
     return { ok: false, error: "Ordet finns inte i ditt kuvert." };
   }
   state.selectedWords[playerId] = match;
+  bumpVersion(state);
   return {
     ok: true,
     allReady: state.players.every((p) => Boolean(state.selectedWords[p.id]))
@@ -140,14 +184,14 @@ export function startTurn(state, turnIndex = 0) {
     multiplier: state.round >= 2 ? 2 : 1,
     questionerId,
     hiddenWord,
-    stage: 1,                  // 1, 2 eller 3
-    questionerEarnedPoints: 0, // Poäng säkrade från överlevda steg under denna tur
-    lockedClues: [],           // [{ stage, clueWord, similarity, criteria, color, autoFallback }]
-    currentAttempts: [],       // Privata försök i nuvarande steg (<90 %)
-    lastAttemptPulse: null,    // Anonym puls på storskärmen ("Försök 2/10 under 90 %")
-    guessesByStage: { 1: {}, 2: {}, 3: {} }, // stage -> { playerId: { guesses: ["..."], usedToken: bool } }
-    tokenUsedThisTurn: {},     // playerId -> true (max 1 pollett per gömt ord!)
-    result: null               // Sätts vid TURN_REVEAL
+    stage: 1,
+    questionerEarnedPoints: 0,
+    lockedClues: [],
+    currentAttempts: [],
+    lastAttemptPulse: null,
+    guessesByStage: { 1: {}, 2: {}, 3: {} },
+    tokenUsedThisTurn: {},
+    result: null
   };
 
   beginClueStage(state, 1);
@@ -159,12 +203,9 @@ export function beginClueStage(state, stageNumber) {
   state.turn.lastAttemptPulse = null;
   state.phase = PHASES.CLUE_STAGE;
   state.phaseDeadline = Date.now() + state.settings.clueSeconds * 1000;
+  bumpVersion(state);
 }
 
-/**
- * Registrerar ett utvärderat ledtrådsförsök från Ordgivaren.
- * Returnerar vad som hände: "INVALID", "BELOW_THRESHOLD", "LOCKED_IN", eller "CAP_AUTO_LOCKED".
- */
 export function applyEvaluatedClueAttempt(state, evalResult) {
   if (state.phase !== PHASES.CLUE_STAGE || !state.turn) {
     return { status: "IGNORED" };
@@ -174,7 +215,6 @@ export function applyEvaluatedClueAttempt(state, evalResult) {
     return { status: "INVALID", reason: evalResult.reason };
   }
 
-  // Kontrollera att samma ledtråd inte redan har låsts in i ett tidigare steg
   const normClue = normalizeSwedishWord(evalResult.clueWord);
   const alreadyLocked = state.turn.lockedClues.some(
     (c) => normalizeSwedishWord(c.clueWord) === normClue
@@ -190,20 +230,17 @@ export function applyEvaluatedClueAttempt(state, evalResult) {
     attemptNumber: state.turn.currentAttempts.length + 1,
     clueWord: evalResult.clueWord,
     similarity: evalResult.similarity,
-    criteria: evalResult.criteria,
     color: evalResult.color,
     timestamp: Date.now()
   };
 
   state.turn.currentAttempts.push(attemptEntry);
 
-  // Nådde försöket >= tröskelvärdet (90 %)? Lås in OMEDELBART!
   if (evalResult.similarity >= state.settings.threshold) {
     lockClueForCurrentStage(state, attemptEntry, false);
     return { status: "LOCKED_IN", locked: state.turn.lockedClues.at(-1) };
   }
 
-  // Har ordgivaren förbrukat alla 10 försök utan att nå 90 %? Lås automatiskt in bästa försöket!
   if (state.turn.currentAttempts.length >= state.settings.maxAttempts) {
     const bestAttempt = [...state.turn.currentAttempts].sort(
       (a, b) => b.similarity - a.similarity
@@ -217,6 +254,7 @@ export function applyEvaluatedClueAttempt(state, evalResult) {
     maxAttempts: state.settings.maxAttempts,
     at: Date.now()
   };
+  bumpVersion(state);
 
   return { status: "BELOW_THRESHOLD", attempt: attemptEntry };
 }
@@ -226,18 +264,15 @@ export function lockClueForCurrentStage(state, attemptOrFallback, autoFallback =
     stage: state.turn.stage,
     clueWord: attemptOrFallback.clueWord,
     similarity: attemptOrFallback.similarity,
-    criteria: attemptOrFallback.criteria,
     color: attemptOrFallback.color,
     autoFallback
   };
   state.turn.lockedClues.push(locked);
   state.phase = PHASES.GUESS_STAGE;
   state.phaseDeadline = Date.now() + state.settings.guessSeconds * 1000;
+  bumpVersion(state);
 }
 
-/**
- * Om tiden går ut i CLUE_STAGE: välj högsta försöket om minst 1 finns, annars skapa en reservledtråd.
- */
 export function buildFallbackAttemptForTimeout(state) {
   if (state.turn.currentAttempts.length > 0) {
     return [...state.turn.currentAttempts].sort((a, b) => b.similarity - a.similarity)[0];
@@ -252,7 +287,6 @@ export function buildFallbackAttemptForTimeout(state) {
   return {
     clueWord: candidate,
     similarity: Math.max(state.settings.threshold, 90.5),
-    criteria,
     color: computeCriteriaColor(criteria)
   };
 }
@@ -273,6 +307,7 @@ export function spendExtraGuessToken(state, playerId) {
   }
   player.tokens -= 1;
   state.turn.tokenUsedThisTurn[playerId] = true;
+  bumpVersion(state);
   return { ok: true, remainingTokens: player.tokens };
 }
 
@@ -301,6 +336,7 @@ export function submitPlayerGuesses(state, playerId, guessesArray) {
     usedToken: hasExtra,
     submittedAt: Date.now()
   };
+  bumpVersion(state);
 
   const guessers = state.players.filter((p) => p.id !== state.turn.questionerId);
   const allSubmitted = guessers.every((g) => Boolean(state.turn.guessesByStage[stage][g.id]));
@@ -308,9 +344,6 @@ export function submitPlayerGuesses(state, playerId, guessesArray) {
   return { ok: true, allSubmitted };
 }
 
-/**
- * Rättar alla inkomna gissningar i aktuellt steg och uppdaterar poäng & fas!
- */
 export function resolveGuessStage(state) {
   if (!state.turn) return null;
   const turn = state.turn;
@@ -347,7 +380,6 @@ export function resolveGuessStage(state) {
   const questioner = state.players.find((p) => p.id === turn.questionerId);
 
   if (solvers.length > 0) {
-    // Någon knäckte ordet! Turen avslutas OMEDELBART.
     const ptsPerSolver = BASE_GUESSER_POINTS[stage] * mult;
     for (const s of solvers) {
       const p = state.players.find((pl) => pl.id === s.playerId);
@@ -373,10 +405,10 @@ export function resolveGuessStage(state) {
     });
     state.phase = PHASES.TURN_REVEAL;
     state.phaseDeadline = null;
+    bumpVersion(state);
     return turn.result;
   }
 
-  // Ingen gissade rätt i detta steg -> Ordgivaren tjänar överlevnadspoäng!
   const survivePts = BASE_QUESTIONER_SURVIVE_POINTS[stage] * mult;
   turn.questionerEarnedPoints += survivePts;
   if (questioner) {
@@ -384,7 +416,6 @@ export function resolveGuessStage(state) {
   }
 
   if (stage < 3) {
-    // Visa kort mellanstegsresultat (felgissningarna) innan nästa ledtrådssteg
     turn.lastStageFeedback = {
       stage,
       survivePts,
@@ -392,10 +423,10 @@ export function resolveGuessStage(state) {
     };
     state.phase = PHASES.STAGE_FEEDBACK;
     state.phaseDeadline = Date.now() + 6500;
+    bumpVersion(state);
     return { outcome: "STAGE_SURVIVED", stage, survivePts, publicGuesses };
   }
 
-  // Steg 3 överlevt -> Ordgivaren klarade hela turen med maxpoäng!
   turn.result = {
     outcome: "UNSOLVED",
     stageSolved: null,
@@ -415,6 +446,7 @@ export function resolveGuessStage(state) {
   });
   state.phase = PHASES.TURN_REVEAL;
   state.phaseDeadline = null;
+  bumpVersion(state);
   return turn.result;
 }
 
@@ -426,16 +458,18 @@ export function advanceAfterTurnReveal(state) {
   if (state.round < state.settings.totalRounds) {
     state.phase = PHASES.ROUND_SUMMARY;
     state.phaseDeadline = null;
+    bumpVersion(state);
     return state.phase;
   }
   state.phase = PHASES.GAME_OVER;
   state.phaseDeadline = null;
+  bumpVersion(state);
   return state.phase;
 }
 
 /**
- * Skapar en skräddarsydd, säker delvy för EN specifik mobilspelare
- * så att inga andra spelares hemliga ord läcker.
+ * Skapar en mycket lätt (<1 KB) och säker delvy för EN specifik mobilspelare.
+ * (Utelämnar tunga base64-avatarer i nätverkspaketet så att WebRTC på mobiler aldrig tappar synkpaket!)
  */
 export function buildPlayerViewState(state, playerId) {
   const me = state.players.find((p) => p.id === playerId) || null;
@@ -446,16 +480,24 @@ export function buildPlayerViewState(state, playerId) {
 
   return {
     roomCode: state.roomCode,
+    version: state.version,
     phase: state.phase,
     round: state.round,
     settings: state.settings,
     phaseDeadline: state.phaseDeadline,
     serverNow: Date.now(),
-    me,
+    me: me
+      ? {
+          id: me.id,
+          name: me.name,
+          score: me.score,
+          tokens: me.tokens
+        }
+      : null,
     players: state.players.map((p) => ({
       id: p.id,
       name: p.name,
-      avatar: p.avatar,
+      isBot: Boolean(p.isBot),
       score: p.score,
       tokens: p.tokens,
       hasSelectedWord: Boolean(state.selectedWords[p.id])
@@ -469,13 +511,11 @@ export function buildPlayerViewState(state, playerId) {
           questionerId: turn.questionerId,
           questionerName: state.players.find((p) => p.id === turn.questionerId)?.name || "",
           isQuestioner,
-          // Gömda ordet skickas ENDAST till ordgivaren själv, eller till alla när turen är i TURN_REVEAL
           hiddenWord:
             isQuestioner || state.phase === PHASES.TURN_REVEAL ? turn.hiddenWord : null,
           stage: turn.stage,
           questionerEarnedPoints: turn.questionerEarnedPoints,
           lockedClues: turn.lockedClues,
-          // Underkända <90%-försök visas ENDAST för ordgivaren under pågående steg (och vid TURN_REVEAL)
           myAttempts:
             isQuestioner || state.phase === PHASES.TURN_REVEAL ? turn.currentAttempts : [],
           attemptCount: turn.currentAttempts.length,
@@ -486,8 +526,21 @@ export function buildPlayerViewState(state, playerId) {
             !myStageGuess,
           usedTokenThisTurn: Boolean(turn.tokenUsedThisTurn[playerId]),
           myStageGuess,
-          lastStageFeedback: turn.lastStageFeedback || null,
-          result: turn.result || null
+          lastStageFeedback: turn.lastStageFeedback
+            ? {
+                stage: turn.lastStageFeedback.stage,
+                survivePts: turn.lastStageFeedback.survivePts
+              }
+            : null,
+          result: turn.result
+            ? {
+                outcome: turn.result.outcome,
+                stageSolved: turn.result.stageSolved,
+                pointsPerSolver: turn.result.pointsPerSolver,
+                questionerPointsTotal: turn.result.questionerPointsTotal,
+                solvers: turn.result.solvers
+              }
+            : null
         }
       : null
   };

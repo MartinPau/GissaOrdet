@@ -31,7 +31,7 @@ export class SelfieCameraController {
     return stream;
   }
 
-  captureFromVideo(videoEl, size = 160) {
+  captureFromVideo(videoEl, size = 112) {
     if (!videoEl || !videoEl.videoWidth) {
       throw new Error("Kamerabilden är inte redo ännu.");
     }
@@ -52,7 +52,7 @@ export class SelfieCameraController {
     ctx.drawImage(videoEl, sx, sy, side, side, 0, 0, size, size);
 
     this.stop();
-    return canvas.toDataURL("image/jpeg", 0.82);
+    return canvas.toDataURL("image/jpeg", 0.72);
   }
 
   stop() {
@@ -70,7 +70,7 @@ export class SelfieCameraController {
  * Läser in en bildfil från `<input type="file" accept="image/*" capture="user">`
  * och beskär den kvadratiskt till 160x160 JPEG.
  */
-export function resizeImageFileToAvatar(file, size = 160) {
+export function resizeImageFileToAvatar(file, size = 112) {
   return new Promise((resolve, reject) => {
     if (!file) return reject(new Error("Ingen fil vald."));
     const reader = new FileReader();
@@ -87,7 +87,7 @@ export function resizeImageFileToAvatar(file, size = 160) {
         canvas.height = size;
         const ctx = canvas.getContext("2d");
         ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
-        resolve(canvas.toDataURL("image/jpeg", 0.82));
+        resolve(canvas.toDataURL("image/jpeg", 0.72));
       };
       img.src = String(reader.result);
     };
@@ -98,7 +98,7 @@ export function resizeImageFileToAvatar(file, size = 160) {
 /**
  * Skapar en snygg SVG/Canvas-avatar med emoji eller initialer om spelaren hoppar över kamera.
  */
-export function generateEmojiAvatar(emoji = "🦊", bgHex = "#2563eb", size = 160) {
+export function generateEmojiAvatar(emoji = "🦊", bgHex = "#2563eb", size = 112) {
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
