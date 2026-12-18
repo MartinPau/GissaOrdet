@@ -328,3 +328,45 @@ test("1 ansluten mobil får synkad AI-motståndare, lätta paket (<1.5 KB) och i
   });
   assert.ok(!radarSvg.includes("71%") && !radarSvg.includes("83%") && !radarSvg.includes("94%"), "Inga individuella delprocent får visas i grafen");
 });
+
+import {
+  encodeMqttVarLen,
+  decodeMqttVarLen,
+  buildMqttConnectPacket,
+  buildMqttSubscribePacket,
+  buildMqttPublishPacket,
+  parseMqttFrames
+} from "../js/network.js";
+
+test("MQTT 3.1.1 över WebSocket kodar och avkodar 6 KB svenska selfie-paket felfritt", () => {
+  for (const len of [0, 1, 127, 128, 4500, 16383, 16384, 65535]) {
+    const enc = new Uint8Array(encodeMqttVarLen(len));
+    const dec = decodeMqttVarLen(enc, 0);
+    assert.equal(dec.value, len);
+    assert.equal(dec.bytesUsed, enc.length);
+  }
+
+  const connPkt = buildMqttConnectPacket("go_test_client", 25);
+  assert.equal(connPkt[0], 0x10);
+
+  const subPkt = buildMqttSubscribePacket("gissaordet/se/v3/AB12C/to_host", 1);
+  assert.equal(subPkt[0], 0x82);
+
+  const bigPayload = JSON.stringify({
+    msgId: "m1",
+    direction: "to_host",
+    playerId: "p_åäö",
+    payload: {
+      type: "REGISTER_PLAYER",
+      name: "Åsa Öberg",
+      avatar: "data:image/jpeg;base64," + "Z".repeat(5200)
+    }
+  });
+  const pubPkt = buildMqttPublishPacket("gissaordet/se/v3/AB12C/to_host", bigPayload);
+  const parsed = parseMqttFrames(pubPkt);
+  assert.equal(parsed.events.length, 1);
+  assert.equal(parsed.events[0].type, "PUBLISH");
+  assert.equal(parsed.events[0].topic, "gissaordet/se/v3/AB12C/to_host");
+  assert.equal(JSON.parse(parsed.events[0].text).payload.name, "Åsa Öberg");
+  assert.equal(parsed.remaining.length, 0);
+});
