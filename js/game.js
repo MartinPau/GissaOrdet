@@ -38,7 +38,7 @@ export function createInitialGameState(roomCode) {
     version: 1,
     phase: PHASES.LOBBY,
     settings: {
-      threshold: 90,
+      threshold: 80,
       clueSeconds: 120,
       guessSeconds: 45,
       maxAttempts: 10,
@@ -403,16 +403,19 @@ export function resolveGuessStage(state) {
   const questioner = state.players.find((p) => p.id === turn.questionerId);
 
   if (solvers.length > 0) {
-    const ptsPerSolver = BASE_GUESSER_POINTS[stage] * mult;
+    const totalPool = BASE_GUESSER_POINTS[stage] * mult;
+    // Om flera spelare gissar rätt delar de lika på poängen!
+    const ptsPerSolver = Math.round((totalPool / solvers.length) * 10) / 10;
     for (const s of solvers) {
       const p = state.players.find((pl) => pl.id === s.playerId);
-      if (p) p.score += ptsPerSolver;
+      if (p) p.score = Math.round((p.score + ptsPerSolver) * 10) / 10;
     }
 
     turn.result = {
       outcome: "SOLVED",
       stageSolved: stage,
       solvers,
+      totalPool,
       pointsPerSolver: ptsPerSolver,
       questionerPointsTotal: turn.questionerEarnedPoints,
       publicGuesses
@@ -568,6 +571,7 @@ export function buildPlayerViewState(state, playerId) {
                 outcome: turn.result.outcome,
                 stageSolved: turn.result.stageSolved,
                 pointsPerSolver: turn.result.pointsPerSolver,
+                totalPool: turn.result.totalPool,
                 questionerPointsTotal: turn.result.questionerPointsTotal,
                 solvers: turn.result.solvers
               }

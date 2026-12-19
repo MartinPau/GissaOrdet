@@ -64,7 +64,7 @@ export function computeCriteriaColor(criteria = {}) {
  * Beräknar normaliserat radiellt avstånd [0..1] från kanten av frågetecknets cirkel (0.0 = kloss intill ?)
  * ut till radarkanten (1.0 = 0 % association).
  */
-export function similarityToRadialFraction(similarityPercent, thresholdPercent = 90) {
+export function similarityToRadialFraction(similarityPercent, thresholdPercent = 80) {
   const s = clamp(similarityPercent, 0, 100);
   const t = clamp(thresholdPercent, 50, 99);
 

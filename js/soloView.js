@@ -82,7 +82,7 @@ export function renderModeLauncherScreen() {
 }
 
 export function renderSoloScreen(solo) {
-  const threshold = solo.threshold || 90;
+  const threshold = solo.threshold || 80;
 
   let radarClues = [];
   let revealedWord = null;

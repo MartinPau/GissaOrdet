@@ -85,6 +85,7 @@ const STORAGE_KEYS = {
 
 const appEl = document.getElementById("app");
 let activeCleanup = null;
+let lastRenderedHtml = "";
 
 function setActiveCleanup(fn) {
   if (activeCleanup) {
@@ -93,12 +94,21 @@ function setActiveCleanup(fn) {
     } catch (_e) {}
   }
   activeCleanup = fn;
+  lastRenderedHtml = "";
 }
 
 /**
  * Bevarar fokus och inmatad text om DOM:en renderas om medan någon skriver.
+ * Hoppar över DOM-uppdatering helt om HTML:en är identisk (motverkar blinkningar!).
  */
 function renderPreservingInputs(container, html) {
+  if (container === appEl && html === lastRenderedHtml) {
+    return;
+  }
+  if (container === appEl) {
+    lastRenderedHtml = html;
+  }
+
   const active = document.activeElement;
   let focusSelector = null;
   let selectionStart = null;
@@ -284,7 +294,7 @@ function bootSoloApp(apiKey) {
 
   const solo = {
     tab: "GUESSER", // "GUESSER" | "QUESTIONER" | "LAB"
-    threshold: 90,
+    threshold: 80,
     score: 0,
     busy: false,
     error: null,
@@ -681,7 +691,6 @@ async function bootHostApp(initialApiKey) {
   const transport = new HostTransport(roomCode, {
     onStatusChange: (st) => {
       networkStatusText = st.message || "Realtidssynk aktiv";
-      renderHost();
     },
     onRoomCodeRotated: async (newCode) => {
       state.roomCode = newCode;
@@ -825,14 +834,17 @@ async function bootHostApp(initialApiKey) {
     switch (msg.type) {
       case "PING": {
         const isKnown = state.players.some((p) => p.id === playerId);
-        if (isKnown && msg.version !== state.version) {
-          syncPlayer(playerId);
+        if (isKnown) {
+          // Skicka BARA uppdatering om mobilens version släpar efter (hindrar blinkningar på mobilen!)
+          if (msg.version !== state.version) {
+            syncPlayer(playerId);
+          }
         } else {
           transport.sendToPlayer(playerId, {
             type: "WELCOME",
             roomCode: state.roomCode,
-            registered: isKnown,
-            viewState: isKnown ? buildPlayerViewState(state, playerId) : null
+            registered: false,
+            viewState: null
           });
         }
         break;
@@ -1332,26 +1344,39 @@ async function bootPlayerApp(apiKey, roomCode, simSlot = null) {
       if (!msg || !msg.type) return;
 
       if (msg.type === "WELCOME") {
+        const wasConnected = connected;
         connected = true;
+        let stateChanged = !wasConnected;
         if (msg.registered && msg.viewState) {
-          registered = true;
-          viewState = msg.viewState;
-          syncLocalDeadline(msg.viewState);
+          if (!registered || msg.viewState.version !== viewState?.version) {
+            registered = true;
+            viewState = msg.viewState;
+            syncLocalDeadline(msg.viewState);
+            stateChanged = true;
+          }
         }
-        renderMobile();
+        if (stateChanged) renderMobile();
       } else if (msg.type === "STATE_SYNC") {
+        const wasConnected = connected;
         connected = true;
         pendingBusy = false;
-        const prevPhase = viewState?.phase;
-        viewState = msg.viewState;
-        if (viewState?.me) {
-          registered = true;
+        const isSameVersion =
+          registered &&
+          viewState &&
+          msg.viewState &&
+          msg.viewState.version === viewState.version;
+        if (!wasConnected || !isSameVersion) {
+          const prevPhase = viewState?.phase;
+          viewState = msg.viewState;
+          if (viewState?.me) {
+            registered = true;
+          }
+          if (prevPhase !== viewState?.phase) {
+            pickedWordDraft = null;
+          }
+          syncLocalDeadline(viewState);
+          renderMobile();
         }
-        if (prevPhase !== viewState?.phase) {
-          pickedWordDraft = null;
-        }
-        syncLocalDeadline(viewState);
-        renderMobile();
       } else if (msg.type === "FEEDBACK" || msg.type === "CLUE_ACK") {
         pendingBusy = false;
         playerFeedback = {

@@ -25,7 +25,7 @@ import {
   buildPlayerViewState
 } from "../js/game.js";
 import { encodeQrMatrix, generateQrSvg } from "../js/qr.js";
-import { renderAssociationRadarSvg } from "../js/radar.js";
+import { renderAssociationRadarSvg, renderColorLegendHtml } from "../js/radar.js";
 
 test("Svensk ordlista innehåller 200+ unika gemena substantiv utan egennamn", () => {
   assert.ok(SWEDISH_HIDDEN_WORDS.length >= 200, `Antal ord: ${SWEDISH_HIDDEN_WORDS.length}`);
@@ -131,6 +131,7 @@ test("Gemini Decision 2-parser hanterar noul [0,1] och score [0..10] korrekt", (
 
 test("Komplett 2-rundors spelcykel med 90%-gräns, Polletter, poäng & sekretess", () => {
   const state = createInitialGameState("TEST9");
+  state.settings.threshold = 90;
   registerOrUpdatePlayer(state, { id: "p1", name: "Alice", avatar: "data:image/jpeg;base64,a" });
   registerOrUpdatePlayer(state, { id: "p2", name: "Bob", avatar: "data:image/jpeg;base64,b" });
   registerOrUpdatePlayer(state, { id: "p3", name: "Cleo", avatar: "data:image/jpeg;base64,c" });
@@ -375,6 +376,45 @@ test("MQTT 3.1.1 över WebSocket kodar och avkodar 6 KB svenska selfie-paket fel
 
 import { renderPlayerScreen } from "../js/playerView.js";
 import { renderScoreBarChartHtml } from "../js/hostView.js";
+
+test("Flera som gissar rätt delar på poängen & default-gräns är 80 % & ingen Vit-kategori", () => {
+  const state = createInitialGameState("SPLIT");
+  assert.equal(state.settings.threshold, 80, "Default-gränsvärdet ska vara 80 %");
+
+  registerOrUpdatePlayer(state, { id: "a", name: "Alice" });
+  registerOrUpdatePlayer(state, { id: "b", name: "Bob" });
+  registerOrUpdatePlayer(state, { id: "c", name: "Cleo" });
+
+  startRoundWordSelection(state, 1);
+  for (const pid of ["a", "b", "c"]) {
+    selectPlayerHiddenWord(state, pid, state.envelopes[pid][0]);
+  }
+  startTurn(state, 0);
+  const qId = state.turn.questionerId;
+  const [g1, g2] = ["a", "b", "c"].filter((id) => id !== qId);
+
+  applyEvaluatedClueAttempt(state, {
+    valid: true,
+    clueWord: "hint82",
+    similarity: 82.0,
+    color: computeCriteriaColor({ semantic: 82, contextual: 20, relational: 20 })
+  });
+  assert.equal(state.phase, PHASES.GUESS_STAGE, "82 % ska räcka för att nå default-gränsen 80 %");
+
+  submitPlayerGuesses(state, g1, [state.turn.hiddenWord]);
+  submitPlayerGuesses(state, g2, [state.turn.hiddenWord]);
+  const res = resolveGuessStage(state);
+  assert.equal(res.outcome, "SOLVED");
+  assert.equal(res.totalPool, 6);
+  assert.equal(res.pointsPerSolver, 3, "2 spelare som gissar rätt i Steg 1 delar på 6 p -> 3 p var");
+  assert.equal(state.players.find((p) => p.id === g1).score, 3);
+  assert.equal(state.players.find((p) => p.id === g2).score, 3);
+  assert.equal(state.players.find((p) => p.id === qId).score, 0);
+
+  const legend = renderColorLegendHtml();
+  assert.ok(legend.includes("Röd") && legend.includes("Grön") && legend.includes("Blå"));
+  assert.ok(!legend.includes("Vit"), "Vit ska inte listas som en egen kategori");
+});
 
 test("Tydliga vänta-/gissningsvyer för Spelare A, B och C samt poänggraf på datorn", () => {
   const state = createInitialGameState("ROLLE");

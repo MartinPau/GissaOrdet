@@ -18,7 +18,7 @@ function escapeHtml(str) {
 
 export function renderAssociationRadarSvg({
   clues = [],
-  threshold = 90,
+  threshold = 80,
   revealedWord = null,
   centerSubtitle = "HEMLIGT ORD",
   isAnalyzing = false,
@@ -257,10 +257,10 @@ export function renderAssociationRadarSvg({
  */
 export function renderColorLegendHtml() {
   return `
-    <div class="rgb-legend-bar" aria-label="Vad färgerna betyder">
+    <div class="rgb-legend-bar" aria-label="De tre associationskategorierna">
       <div class="rgb-pill pill-red">
         <span class="rgb-dot dot-red"></span>
-        <span><strong>Röd:</strong> Liknande (eller tvärtom!)</span>
+        <span><strong>Röd:</strong> Betydelse &amp; motsats</span>
       </div>
       <div class="rgb-pill pill-green">
         <span class="rgb-dot dot-green"></span>
@@ -268,11 +268,7 @@ export function renderColorLegendHtml() {
       </div>
       <div class="rgb-pill pill-blue">
         <span class="rgb-dot dot-blue"></span>
-        <span><strong>Blå:</strong> En sort eller del av något</span>
-      </div>
-      <div class="rgb-pill pill-white">
-        <span class="rgb-dot dot-white"></span>
-        <span><strong>Vit:</strong> Lite av allt!</span>
+        <span><strong>Blå:</strong> Kategori, del &amp; orsak</span>
       </div>
     </div>
   `;

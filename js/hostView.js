@@ -173,8 +173,8 @@ function renderLobbyPhase({ state, joinUrl, qrSvg, apiKeyPresent, apiStatusText,
           <div class="form-group">
             <label>Målgräns (%)</label>
             <select data-setting="threshold">
-              ${[85, 90, 95]
-                .map((v) => `<option value="${v}" ${Number(state.settings.threshold) === v ? "selected" : ""}>${v} %</option>`)
+              ${[70, 75, 80, 85, 90, 95]
+                .map((v) => `<option value="${v}" ${Number(state.settings.threshold) === v ? "selected" : ""}>${v} %${v === 80 ? " (Standard)" : ""}</option>`)
                 .join("")}
             </select>
           </div>
@@ -591,7 +591,9 @@ function renderSimpleTurnActionBox(state, questioner, isAnalyzing) {
       <div class="revealed-word-pill">${esc(turn.hiddenWord.toUpperCase())}</div>
       ${
         solved
-          ? `<p>${res.solvers.map((s) => `<strong>${esc(s.playerName)}</strong>`).join(" &amp; ")} får <strong>+${res.pointsPerSolver} poäng</strong>!</p>`
+          ? res.solvers.length > 1
+            ? `<p>${res.solvers.map((s) => `<strong>${esc(s.playerName)}</strong>`).join(" &amp; ")} delar på <strong>${res.totalPool} p</strong> (<strong>+${res.pointsPerSolver} p</strong> var)!</p>`
+            : `<p>${res.solvers.map((s) => `<strong>${esc(s.playerName)}</strong>`).join(" &amp; ")} får <strong>+${res.pointsPerSolver} poäng</strong>!</p>`
           : `<p>Ingen knäckte ordet – <strong>+${res.questionerPointsTotal} poäng</strong> till ${esc(qName)}!</p>`
       }
     </div>

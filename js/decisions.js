@@ -24,70 +24,71 @@ const REST_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decision
 const INTERACTIONS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions";
 
 const SEMANTIC_RUBRIC = [
-  "0: Helt orelaterade begrepp utan några gemensamma konceptuella drag.",
-  "1: Ytterst avlägsen eller slumpmässig begreppsmässig koppling.",
-  "2: Mycket svag begreppsmässig likhet på en extremt generell nivå (t.ex. båda är fysiska ting).",
-  "3: Vag begreppsmässig beröringspunkt men helt skilda betydelsefält.",
-  "4: Viss tematisk närhet men tydligt olika ordboksdefinitioner.",
-  "5: Måttlig konceptuell överlappning inom samma breda ämnesområde.",
-  "6: Tydlig konceptuell koppling med flera delade egenskaper.",
-  "7: Stark begreppsmässig likhet eller närliggande betydelsefält.",
-  "8: Mycket hög konceptuell överlappning i definition eller funktion.",
-  "9: Extremt nära semantisk släktskap, snäv synonym eller direkt motsatsord/antonym i exakt samma begreppsdimension (som lycka/olycka, vinst/förlust).",
-  "10: Nästan identisk konceptuell kärna, exakt synonym eller perfekt polärt motsatspar."
+  "0: Helt orelaterade begrepp utan gemensam betydelse, funktion eller kontrast.",
+  "1: Ytterst svag koppling (endast att båda existerar).",
+  "2: Mycket avlägsna begrepp i helt olika världar.",
+  "3: Vag begreppslikhet på mycket bred nivå (t.ex. båda är abstrakta eller fysiska).",
+  "4: Långsökt likhet; orden beskriver olika saker men delar ett litet drag.",
+  "5: Viss likhet inom samma breda område (t.ex. stol och matta som heminredning).",
+  "6: Tydlig betydelselikhet eller gemensamma egenskaper (t.ex. flod och sjö, bil och cykel).",
+  "7: Bra semantisk koppling eller nära beskrivning (t.ex. storm och blåst, kaffe och te, skugga och mörker).",
+  "8: Stark semantisk närhet, tydlig synonym, nära egenskap eller tydligt motsatsord (t.ex. värme/kyla, natt/dag, vinst/förlust, kung/drottning).",
+  "9: Mycket nära synonym, direkt motsatspar i samma dimension eller stark dubbelbetydelse (t.ex. glädje/sorg, lycka/olycka, krona/mynt, nyckel/kod).",
+  "10: Nästan identisk betydelse eller klassiskt perfekt synonym-/antonympar."
 ];
 
 const CONTEXTUAL_RUBRIC = [
-  "0: Förekommer i praktiken aldrig tillsammans i svenska meningar, uttryck eller situationer.",
-  "1: Ytterst sällsynt samförekomst i vanlig svensk text.",
-  "2: Svag samförekomst, nämns bara ihop i mycket långsökta sammanhang.",
-  "3: Tillfällig samförekomst i breda allmänna texter.",
-  "4: Viss vardaglig koppling där orden ibland dyker upp i samma miljö.",
-  "5: Måttlig samförekomst i samma typ av händelse, plats eller samtal.",
-  "6: Vanlig samförekomst i vardagliga beskrivningar eller nyhetstexter.",
-  "7: Stark samförekomst; man tänker ofta på samma plats, aktivitet eller situation.",
-  "8: Mycket tät samförekomst i svenska fraser, yrken, platser eller vardagsrutiner.",
-  "9: Extremt stark samförekomst i vardagsspråk, kultur eller miljö (som hår/frisörsalong, taekwondo/dojang, kaffe/fika, elbil/Tesla).",
-  "10: Oskiljaktig kontextuell samförekomst eller stående svenskt uttryck/idiom."
+  "0: Orden dyker i praktiken aldrig upp i samma situation, plats eller mening.",
+  "1: Extremt sällsynt koppling i vardagsspråk.",
+  "2: Mycket långsökt situation där orden råkar mötas.",
+  "3: Kan ibland nämnas i samma breda miljö men utan tydligt samband.",
+  "4: Svagt vardagssamband.",
+  "5: Måttlig samförekomst i samma breda aktivitet eller miljö.",
+  "6: Ganska vanlig vardagskoppling (man kan lätt se orden i samma berättelse).",
+  "7: Tydlig och naturlig vardagskoppling (t.ex. strand och glass, vinter och halsduk, skola och rast).",
+  "8: Stark samförekomst som svenskar direkt associerar (t.ex. kaffe/fika, fotboll/domare, tåg/station, hår/frisör, sommar/mygg, tand/borste).",
+  "9: Extremt tät samförekomst i vardag, kultur, yrken eller uttryck (t.ex. hår/frisörsalong, lås/dörr, bank/pengar, regn/paraply, biograf/popcorn, elbil/Tesla).",
+  "10: Oskiljaktigt ordpar eller stående svenskt uttryck (t.ex. salt/peppar, natt/dag, blixt/dunder)."
 ];
 
 const RELATIONAL_RUBRIC = [
-  "0: Ingen strukturell koppling alls i ett kunskapsnätverk.",
-  "1: Flera långa tankeled bort utan direkt relation.",
-  "2: Endast kopplade via en mycket bred toppkategori.",
-  "3: Indirekt strukturell relation på tre eller fler steg.",
-  "4: Svag funktionell eller hierarkisk relation på två steg.",
-  "5: Måttlig relation som syskonbegrepp i en bred kategori.",
-  "6: Tydlig funktionell koppling (t.ex. verktyg och relaterat objekt).",
-  "7: Stark strukturell koppling i en kedja av orsak-verkan eller system-komponent.",
-  "8: Mycket nära kunskapsgraf-länk (nära kategori, tydlig beståndsdel eller direkt följd).",
-  "9: Direkt strukturell kant i kunskapsgrafen: över-/underbegrepp (frukt/äpple), del-helhet (träd/rot) eller direkt orsak-verkan (eld/rök).",
-  "10: Omedelbar och definierande hierarkisk del-helhet- eller kategori-medlem-relation."
+  "0: Ingen logisk eller hierarkisk koppling alls.",
+  "1: Flera långa tankeled bort.",
+  "2: Kopplas bara via en extremt bred kategori som 'saker'.",
+  "3: Indirekt relation i flera steg.",
+  "4: Svag funktionell koppling.",
+  "5: Samma breda kategori men olika roller (t.ex. katt och fågel som djur).",
+  "6: Tydlig syskon- eller verktygskoppling (t.ex. gaffel och kniv, penna och papper).",
+  "7: Bra strukturell koppling (del av samma system eller vanligt redskap/material, t.ex. bil/bensin, båt/hav, lampa/el).",
+  "8: Stark kunskapsgraf-länk: tydlig kategori/exempel, del/helhet, material/sak eller orsak/verkan (t.ex. träd/blad, hus/tak, vinter/snö, frukt/banan, bi/honung).",
+  "9: Direkt definierande relation: över-/underbegrepp (frukt/äpple), del/helhet (träd/rot, bil/ratt), eller direkt orsak/verkan (eld/rök, moln/regn).",
+  "10: Helt omedelbar och självklar del–helhet- eller kategori–medlem-relation."
 ];
 
 const OVERALL_RUBRIC = [
-  "0: 0–10 % association – helt orelaterade ord.",
-  "1: 10–20 % association – försumbar koppling.",
-  "2: 20–30 % association – mycket avlägsen koppling.",
-  "3: 30–40 % association – vag och avlägsen association.",
-  "4: 40–50 % association – svag tematisk beröring.",
-  "5: 50–60 % association – måttlig koppling, men långt från en träffsäker ledtråd.",
-  "6: 60–70 % association – tydlig koppling inom samma sfär.",
-  "7: 70–80 % association – god association, men inte direkt elitledtråd.",
-  "8: 80–89 % association – stark association precis under 90 %-spärren.",
-  "9: 90–96 % association – mycket stark och direkt koppling via minst ett kriterium (semantisk/antonym, samförekomst eller del-helhet/kategori), inklusive via en giltig dubbelbetydelse/homonym.",
-  "10: 97–100 % association – omedelbar och uppenbar kärnassociation eller direkt synonym."
+  "0: 0–10 % – helt orelaterade ord.",
+  "1: 10–20 % – knappt någon koppling.",
+  "2: 20–30 % – mycket svag koppling.",
+  "3: 30–40 % – vag koppling.",
+  "4: 40–50 % – svag men skönjbar koppling.",
+  "5: 50–60 % – måttlig association; man anar kopplingen.",
+  "6: 60–70 % – tydlig men ganska bred ledtråd.",
+  "7: 70–79 % – bra och begriplig ledtråd.",
+  "8: 80–89 % – stark och träffsäker ledtråd som tydligt leder tankarna till ordet i minst en kategori (eller via en dubbelbetydelse).",
+  "9: 90–96 % – mycket stark och direkt koppling via betydelse/motsats, vardagssammanhang eller kategori/del-helhet.",
+  "10: 97–100 % – omedelbar kärnassociation."
 ];
 
 function buildDecisionPayload(hiddenWord, clueWord) {
   const input = [
-    "Språk: Svenska.",
-    `Referensord (Gömt Ord / Målord, ett svenskt substantiv): "${hiddenWord}"`,
-    `Föreslagen Ledtråd (Clue Word): "${clueWord}"`,
-    "Regler för bedömning (Devil's Plan - Hidden Word på svenska):",
-    "1. Utvärdera råsträngarna på svenska och räkna med ALLA etablerade betydelser om ett av orden är en homonym eller polysem (t.ex. 'krona' = mynt/valuta, kungakrona, trädkrona, tandkrona; 'mål' = sportmål, domstolsmål, språk, måltid, syfte; 'bank' = finansbank, sandbank; 'våg' = havsvåg, köksvåg; 'ström' = elström, vattenström).",
-    "2. För Ledtråden är både vanliga substantiv, sammansatta substantiv och egennamn (städer, länder, varumärken, kända personer som 'Stockholm', 'IKEA', 'Tesla', 'Nobel') TILLÅTNA.",
-    "3. Om ledtråden har en mycket stark koppling till målordet i MINST EN av de tre dimensionerna (Semantisk närhet/antonym, Kontextuell samförekomst eller Relationell struktur/del-helhet/kategori), ska både den dimensionen och totalassociationen ligga högt (nivå 9–10)."
+    "Du är en rättvis och skarpsynt svensk ordassociationsdomare för familje- och partyspelet Gissa Ordet (inspirerat av Hidden Word i Devil's Plan).",
+    `Hemligt ord (målord, svenskt substantiv): "${hiddenWord}"`,
+    `Ledtråd från spelaren: "${clueWord}"`,
+    "Viktiga bedömningsregler:",
+    "1. Tänk som en vanlig svensktalande person – uppskatta verkliga, naturliga associationer och var inte onödigt snål med poängen när kopplingen faktiskt är bra!",
+    "2. Räkna alltid med ALLA etablerade svenska betydelser (homonymer/polysemi), och välj den betydelse som ger STARKAST koppling (t.ex. 'krona' = mynt/valuta, kungakrona, trädkrona, tandkrona; 'mål' = sportmål, rättegångsmål, språk, måltid, syfte; 'bank' = finansbank, sandbank, snöbank; 'våg' = havsvåg, köksvåg; 'ström' = elström, vattenström; 'fjäder' = fågelfjäder, metallfjäder; 'lås' = dörrlås, blixtlås).",
+    "3. För ledtråden är både vanliga substantiv, sammansatta substantiv och egennamn (städer, länder, varumärken, kända personer som 'Stockholm', 'IKEA', 'Tesla') tillåtna.",
+    "4. De tre oberoende kategorierna är: (1) Semantisk närhet (betydelse, synonym & motsatsord), (2) Kontextuell samförekomst (vardag, plats, aktivitet & uttryck), (3) Relationell struktur (kategori/exempel, del/helhet, material & orsak/verkan). En ledtråd behöver BARA vara stark i EN av kategorierna för att få högt betyg totalt!"
   ].join("\n");
 
   const questions = {
@@ -230,11 +231,10 @@ export function parseDecision2Response(rawResponse, hiddenWord, clueWord) {
   const peakPillar = sortedPillars[0];
   const secondPillar = sortedPillars[1];
 
-  // Kalibrerad Devil's Plan-formel:
-  // Ett starkt utslag i antingen Semantisk/Antonym, Samförekomst eller Relationell struktur kan ensamt bära >90 %,
-  // precis som i tv-serien.
-  let similarity = 0.48 * overallRaw + 0.44 * peakPillar + 0.08 * secondPillar;
-  if (peakPillar >= 90) {
+  // Kalibrerad formel:
+  // En stark koppling i EN av de tre kategorierna räcker för att bära totalpoängen högt!
+  let similarity = 0.35 * overallRaw + 0.55 * peakPillar + 0.10 * secondPillar;
+  if (peakPillar >= 80) {
     similarity = Math.max(similarity, peakPillar * 0.99);
   }
   similarity = Number(clamp(similarity, 0, 99.9).toFixed(1));
