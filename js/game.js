@@ -226,14 +226,15 @@ export function applyEvaluatedClueAttempt(state, evalResult) {
     };
   }
 
-  const passedThreshold = evalResult.similarity >= state.settings.threshold;
+  const threshold = Number(state.settings.threshold) || 80;
+  const passedThreshold = Number(evalResult.similarity) >= threshold;
 
   const clueNode = {
     nodeId: state.turn.allClues.length + 1,
     stage: state.turn.stage,
     attemptNumber: state.turn.currentAttempts.length + 1,
     clueWord: evalResult.clueWord,
-    similarity: evalResult.similarity,
+    similarity: Number(evalResult.similarity),
     color: evalResult.color,
     passedThreshold,
     timestamp: Date.now()

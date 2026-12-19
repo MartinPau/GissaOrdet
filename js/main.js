@@ -532,7 +532,7 @@ function bootSoloApp(apiKey) {
         };
         q.currentAttempts.push(attempt);
 
-        const reachedThreshold = evalRes.similarity >= solo.threshold;
+        const reachedThreshold = Number(evalRes.similarity) >= Number(solo.threshold);
         const hitCap = q.currentAttempts.length >= q.maxAttempts;
 
         if (!reachedThreshold && !hitCap) {
@@ -967,21 +967,21 @@ async function bootHostApp(initialApiKey) {
             transport.sendToPlayer(playerId, {
               type: "CLUE_ACK",
               level: "info",
-              text: `Fullträff (${evalRes.similarity.toFixed(1)} %)! Ledtråden är nu låst.`
+              text: `⭐ Fullträff (${Math.round(evalRes.similarity)} %)! Nu får de andra gissa.`
             });
           } else if (outcome.status === "CAP_AUTO_LOCKED") {
             sound.playClueLocked();
             transport.sendToPlayer(playerId, {
               type: "CLUE_ACK",
               level: "info",
-              text: `Alla ${state.settings.maxAttempts} försök förbrukade – ditt högsta ord "${outcome.locked.clueWord}" (${outcome.locked.similarity.toFixed(1)} %) låstes automatiskt!`
+              text: `Alla ${state.settings.maxAttempts} försök förbrukade – ditt bästa ord "${outcome.locked.clueWord}" (${Math.round(outcome.locked.similarity)} %) låstes automatiskt!`
             });
           } else if (outcome.status === "BELOW_THRESHOLD") {
             sound.playClueRejected();
             transport.sendToPlayer(playerId, {
               type: "CLUE_ACK",
               level: "error",
-              text: `"${evalRes.clueWord}" fick ${Math.round(evalRes.similarity)} % – ordet syns nu på skärmen! Ge ett till som når ${state.settings.threshold} %.`
+              text: `"${evalRes.clueWord}" fick ${Math.round(evalRes.similarity)} % – ordet syns nu på skärmen! Ge ett till som når ${Number(state.settings.threshold)} %.`
             });
           }
 
@@ -1373,6 +1373,10 @@ async function bootPlayerApp(apiKey, roomCode, simSlot = null) {
           }
           if (prevPhase !== viewState?.phase) {
             pickedWordDraft = null;
+          }
+          // Rensa eventuell gammal "låg %" varning när ett nytt ord når målet!
+          if (prevPhase !== viewState?.phase && viewState?.phase === PHASES.GUESS_STAGE) {
+            playerFeedback = null;
           }
           syncLocalDeadline(viewState);
           renderMobile();

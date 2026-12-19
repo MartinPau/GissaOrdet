@@ -27,8 +27,8 @@ import {
 import { encodeQrMatrix, generateQrSvg } from "../js/qr.js";
 import { renderAssociationRadarSvg, renderColorLegendHtml } from "../js/radar.js";
 
-test("Svensk ordlista innehåller 200+ unika gemena substantiv utan egennamn", () => {
-  assert.ok(SWEDISH_HIDDEN_WORDS.length >= 200, `Antal ord: ${SWEDISH_HIDDEN_WORDS.length}`);
+test("Svensk ordlista innehåller 1000+ unika gemena substantiv utan egennamn", () => {
+  assert.ok(SWEDISH_HIDDEN_WORDS.length >= 1000, `Antal ord: ${SWEDISH_HIDDEN_WORDS.length}`);
   const seen = new Set();
   for (const w of SWEDISH_HIDDEN_WORDS) {
     assert.equal(w, w.trim().toLowerCase(), `Ord måste vara trimmat och gement: ${w}`);
@@ -395,11 +395,11 @@ test("Flera som gissar rätt delar på poängen & default-gräns är 80 % & inge
 
   applyEvaluatedClueAttempt(state, {
     valid: true,
-    clueWord: "hint82",
-    similarity: 82.0,
-    color: computeCriteriaColor({ semantic: 82, contextual: 20, relational: 20 })
+    clueWord: "hint83",
+    similarity: 83.0,
+    color: computeCriteriaColor({ semantic: 83, contextual: 20, relational: 20 })
   });
-  assert.equal(state.phase, PHASES.GUESS_STAGE, "82 % ska räcka för att nå default-gränsen 80 %");
+  assert.equal(state.phase, PHASES.GUESS_STAGE, "83 % ska räcka för att nå default-gränsen 80 % och öppna gissning");
 
   submitPlayerGuesses(state, g1, [state.turn.hiddenWord]);
   submitPlayerGuesses(state, g2, [state.turn.hiddenWord]);
