@@ -501,6 +501,13 @@ export function buildPlayerViewState(state, playerId) {
   const isQuestioner = Boolean(turn && turn.questionerId === playerId);
   const stage = turn?.stage || 1;
   const myStageGuess = turn?.guessesByStage?.[stage]?.[playerId] || null;
+  const guessers = turn ? state.players.filter((p) => p.id !== turn.questionerId) : [];
+  const stageSubs = turn?.guessesByStage?.[stage] || {};
+  const guessStatus = guessers.map((g) => ({
+    id: g.id,
+    name: g.name,
+    done: Boolean(stageSubs[g.id])
+  }));
 
   return {
     roomCode: state.roomCode,
@@ -549,6 +556,7 @@ export function buildPlayerViewState(state, playerId) {
             !myStageGuess,
           usedTokenThisTurn: Boolean(turn.tokenUsedThisTurn[playerId]),
           myStageGuess,
+          guessStatus,
           lastStageFeedback: turn.lastStageFeedback
             ? {
                 stage: turn.lastStageFeedback.stage,

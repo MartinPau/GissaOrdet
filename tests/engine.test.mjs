@@ -372,3 +372,68 @@ test("MQTT 3.1.1 över WebSocket kodar och avkodar 6 KB svenska selfie-paket fel
   assert.equal(JSON.parse(parsed.events[0].text).payload.name, "Åsa Öberg");
   assert.equal(parsed.remaining.length, 0);
 });
+
+import { renderPlayerScreen } from "../js/playerView.js";
+import { renderScoreBarChartHtml } from "../js/hostView.js";
+
+test("Tydliga vänta-/gissningsvyer för Spelare A, B och C samt poänggraf på datorn", () => {
+  const state = createInitialGameState("ROLLE");
+  registerOrUpdatePlayer(state, { id: "a", name: "Alice" });
+  registerOrUpdatePlayer(state, { id: "b", name: "Bob" });
+  registerOrUpdatePlayer(state, { id: "c", name: "Cleo" });
+
+  startRoundWordSelection(state, 1);
+  for (const pid of ["a", "b", "c"]) {
+    selectPlayerHiddenWord(state, pid, state.envelopes[pid][0]);
+  }
+  startTurn(state, 0);
+  const qId = state.turn.questionerId;
+  const [g1, g2] = ["a", "b", "c"].filter((id) => id !== qId);
+
+  // Lås ledtråd >= 90 % -> GUESS_STAGE
+  applyEvaluatedClueAttempt(state, {
+    valid: true,
+    clueWord: "sol",
+    similarity: 93,
+    color: computeCriteriaColor({ semantic: 90, contextual: 90, relational: 90 })
+  });
+  assert.equal(state.phase, PHASES.GUESS_STAGE);
+
+  const qView = buildPlayerViewState(state, qId);
+  const qHtml = renderPlayerScreen({
+    roomCode: "ROLLE",
+    connected: true,
+    registered: true,
+    viewState: qView
+  });
+  assert.ok(qHtml.includes("VÄNTA! DE ANDRA GISSAR"), "Ordgivaren ska tydligt se VÄNTA under gissning");
+
+  const g1View = buildPlayerViewState(state, g1);
+  const g1Html = renderPlayerScreen({
+    roomCode: "ROLLE",
+    connected: true,
+    registered: true,
+    viewState: g1View
+  });
+  assert.ok(g1Html.includes("DIN TUR ATT GISSA!"), "Gissaren ska tydligt se DIN TUR ATT GISSA!");
+
+  // När g1 har gissat ska g1 se VÄNTA på g2
+  submitPlayerGuesses(state, g1, ["felgissning"]);
+  const g1AfterHtml = renderPlayerScreen({
+    roomCode: "ROLLE",
+    connected: true,
+    registered: true,
+    viewState: buildPlayerViewState(state, g1)
+  });
+  assert.ok(g1AfterHtml.includes("VÄNTA! DU HAR GISSAT"), "Gissare som gissat klart ska se VÄNTA");
+  assert.ok(g1AfterHtml.includes(state.players.find((p) => p.id === g2).name));
+
+  // Verifiera poänggrafen (stapeldiagram)
+  state.players[0].score = 6;
+  state.players[1].score = 3;
+  state.players[2].score = 0;
+  const chartHtml = renderScoreBarChartHtml(state.players);
+  assert.ok(chartHtml.includes("score-bar-fill"));
+  assert.ok(chartHtml.includes("score-bar-ticks"));
+  assert.ok(chartHtml.includes("6 p") && chartHtml.includes("3 p") && chartHtml.includes("0 p"));
+});

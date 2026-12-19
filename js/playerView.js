@@ -433,17 +433,84 @@ function renderMobileTurn({ viewState, pendingBusy, hideSecretWord }) {
   return renderGuesserConsole({ viewState, turn, timerBadge, pendingBusy });
 }
 
+function renderGuessStatusChipsHtml(guessStatus = []) {
+  if (!guessStatus || guessStatus.length === 0) return "";
+  return `
+    <div class="mobile-status-chips">
+      ${guessStatus
+        .map(
+          (gs) => `
+          <span class="status-chip ${gs.done ? "is-done" : "is-pending"}">
+            ${gs.done ? "✅" : "💭"} ${esc(gs.name)}
+          </span>
+        `
+        )
+        .join("")}
+    </div>
+  `;
+}
+
 function renderQuestionerConsole({ viewState, turn, timerBadge, pendingBusy, hideSecretWord }) {
   const threshold = viewState.settings.threshold;
+  const isWaitingForGuesses = viewState.phase === PHASES.GUESS_STAGE;
+  const isFeedback = viewState.phase === PHASES.STAGE_FEEDBACK;
+  const pendingNames = (turn.guessStatus || [])
+    .filter((g) => !g.done)
+    .map((g) => g.name);
+
+  if (isWaitingForGuesses) {
+    return `
+      <section class="glass-card mobile-card mobile-wait-card pop-in">
+        <div class="role-banner role-wait">⏳ VÄNTA! DE ANDRA GISSAR</div>
+        ${timerBadge}
+
+        <div class="big-action-emoji">🍿</div>
+        <h2 style="text-align:center;margin-bottom:0.35rem">Ta det lugnt &amp; vänta!</h2>
+        <p class="mobile-sub centered-text">
+          ${
+            pendingNames.length > 0
+              ? `Nu gissar <strong>${pendingNames.map(esc).join(" &amp; ")}</strong> på ditt hemliga ord.`
+              : "Alla har gissat – rättar nu..."
+          }
+        </p>
+
+        ${renderGuessStatusChipsHtml(turn.guessStatus)}
+
+        <div class="secret-word-vault compact" style="margin-top:0.9rem">
+          <div>
+            <span class="vault-label">DITT HEMLIGA ORD</span>
+            <strong class="vault-word">${hideSecretWord ? "🙈 ••••••" : esc((turn.hiddenWord || "").toUpperCase())}</strong>
+          </div>
+          <button type="button" class="btn btn-ghost btn-xs" data-action="toggle-secret-visibility">
+            ${hideSecretWord ? "👁 Visa" : "🙈 Göm"}
+          </button>
+        </div>
+
+        ${renderAllCluesPillsHtml(turn.allClues)}
+      </section>
+    `;
+  }
+
+  if (isFeedback) {
+    return `
+      <section class="glass-card mobile-card mobile-wait-card centered-text pop-in">
+        <div class="role-banner role-wait">⏳ VÄNTA LITE...</div>
+        <div class="big-action-emoji">😅</div>
+        <h2>Ingen gissade rätt!</h2>
+        <p class="mobile-sub">Bra gömt! Snart får du skriva en ny ledtråd.</p>
+        ${renderAllCluesPillsHtml(turn.allClues)}
+      </section>
+    `;
+  }
 
   return `
-    <section class="glass-card mobile-card">
-      <div class="role-banner role-questioner">🤫 DU GÖMMER ORDET · OMGÅNG ${turn.stage}/3</div>
+    <section class="glass-card mobile-card mobile-active-clue-card pop-in">
+      <div class="role-banner role-questioner">✍️ DIN TUR! GE EN LEDTRÅD (${turn.stage}/3)</div>
       ${timerBadge}
 
       <div class="secret-word-vault compact">
         <div>
-          <span class="vault-label">DITT ORD</span>
+          <span class="vault-label">DITT HEMLIGA ORD</span>
           <strong class="vault-word">${hideSecretWord ? "🙈 ••••••" : esc((turn.hiddenWord || "").toUpperCase())}</strong>
         </div>
         <button type="button" class="btn btn-ghost btn-xs" data-action="toggle-secret-visibility">
@@ -451,36 +518,25 @@ function renderQuestionerConsole({ viewState, turn, timerBadge, pendingBusy, hid
         </button>
       </div>
 
-      ${
-        viewState.phase === PHASES.CLUE_STAGE
-          ? `
-          <p class="mobile-sub">
-            Skriv ett ord som hör ihop med ditt ord! Alla dina ord visas på skärmen tills du når <strong>${threshold} %</strong>!
-          </p>
+      <p class="mobile-sub">
+        Skriv ett ord som hör ihop med ditt ord! Alla dina ord syns på skärmen tills du når <strong>${threshold} %</strong>!
+      </p>
 
-          <form data-form="submit-clue" class="mobile-form">
-            <div class="form-group">
-              <input
-                type="text"
-                name="clueWord"
-                placeholder="Skriv en ledtråd..."
-                autocomplete="off"
-                autocapitalize="off"
-                required
-              />
-            </div>
-            <button type="submit" class="btn btn-green btn-xl btn-block" ${pendingBusy ? "disabled" : ""}>
-              ${pendingBusy ? "✨ Mäter..." : "SKICKA LEDTRÅD! 🚀"}
-            </button>
-          </form>
-        `
-          : `
-          <div class="mobile-wait-box">
-            <strong>🎯 Nu gissar de andra!</strong>
-            <p style="margin:0.3rem 0 0">Håll tummarna för att de gissar fel!</p>
-          </div>
-        `
-      }
+      <form data-form="submit-clue" class="mobile-form">
+        <div class="form-group">
+          <input
+            type="text"
+            name="clueWord"
+            placeholder="Skriv en ledtråd..."
+            autocomplete="off"
+            autocapitalize="off"
+            required
+          />
+        </div>
+        <button type="submit" class="btn btn-green btn-xl btn-block" ${pendingBusy ? "disabled" : ""}>
+          ${pendingBusy ? "✨ Mäter..." : "SKICKA LEDTRÅD! 🚀"}
+        </button>
+      </form>
 
       ${renderAllCluesPillsHtml(turn.allClues)}
     </section>
@@ -489,15 +545,19 @@ function renderQuestionerConsole({ viewState, turn, timerBadge, pendingBusy, hid
 
 function renderGuesserConsole({ viewState, turn, timerBadge, pendingBusy }) {
   const cluesHtml = renderAllCluesPillsHtml(turn.allClues);
+  const pendingNames = (turn.guessStatus || [])
+    .filter((g) => !g.done)
+    .map((g) => g.name);
 
   if (viewState.phase === PHASES.CLUE_STAGE) {
     return `
-      <section class="glass-card mobile-card">
-        <div class="role-banner role-guesser">👀 TITTA PÅ SKÄRMEN!</div>
+      <section class="glass-card mobile-card mobile-wait-card centered-text pop-in">
+        <div class="role-banner role-wait">⏳ VÄNTA! ${esc(turn.questionerName.toUpperCase())} SKRIVER</div>
         ${timerBadge}
-        <h3>${esc(turn.questionerName)} ger ledtrådar...</h3>
+        <div class="big-action-emoji">👀</div>
+        <h3>Titta på skärmen!</h3>
         <p class="mobile-sub">
-          Kika på alla bubblor som flyger ut! Så fort en bubbla når <strong>⭐ ${viewState.settings.threshold} %</strong> får du gissa!
+          <strong>${esc(turn.questionerName)}</strong> ger ledtrådar. Så fort ett ord når <strong>⭐ ${viewState.settings.threshold} %</strong> är det din tur att gissa!
         </p>
         ${cluesHtml}
       </section>
@@ -506,8 +566,10 @@ function renderGuesserConsole({ viewState, turn, timerBadge, pendingBusy }) {
 
   if (viewState.phase === PHASES.STAGE_FEEDBACK) {
     return `
-      <section class="glass-card mobile-card centered-text">
-        <h3>😅 Ingen träff! Ny ledtråd kommer...</h3>
+      <section class="glass-card mobile-card mobile-wait-card centered-text pop-in">
+        <div class="role-banner role-wait">⏳ VÄNTA LITE...</div>
+        <div class="big-action-emoji">😅</div>
+        <h3>Ingen träff! Ny ledtråd kommer snart...</h3>
         ${cluesHtml}
       </section>
     `;
@@ -515,21 +577,31 @@ function renderGuesserConsole({ viewState, turn, timerBadge, pendingBusy }) {
 
   if (turn.myStageGuess) {
     return `
-      <section class="glass-card mobile-card centered-text pop-in">
+      <section class="glass-card mobile-card mobile-wait-card centered-text pop-in">
+        <div class="role-banner role-wait">⏳ VÄNTA! DU HAR GISSAT</div>
         <div class="big-check-badge">✅</div>
         <h3>Din gissning är skickad!</h3>
         <div class="locked-guess-summary">
           <strong>${turn.myStageGuess.guesses.map(esc).join(" / ")}</strong>
         </div>
+        ${
+          pendingNames.length > 0
+            ? `<p class="mobile-sub" style="margin-top:0.75rem">Väntar på: <strong>${pendingNames.map(esc).join(" &amp; ")}</strong></p>`
+            : `<p class="mobile-sub" style="margin-top:0.75rem">Rättar alla gissningar...</p>`
+        }
+        ${renderGuessStatusChipsHtml(turn.guessStatus)}
         ${cluesHtml}
       </section>
     `;
   }
 
   return `
-    <section class="glass-card mobile-card pop-in">
-      <div class="role-banner role-guesser">🎯 GISSA ORDET!</div>
+    <section class="glass-card mobile-card mobile-active-guess-card pop-in">
+      <div class="role-banner role-guesser role-banner-pulse">🎯 DIN TUR ATT GISSA!</div>
       ${timerBadge}
+      <p class="mobile-sub centered-text" style="margin-bottom:0.8rem">
+        Gissa vilket hemligt ord <strong>${esc(turn.questionerName)}</strong> gömmer!
+      </p>
 
       <form data-form="submit-guess" class="mobile-form">
         <div class="form-group">
@@ -566,7 +638,7 @@ function renderGuesserConsole({ viewState, turn, timerBadge, pendingBusy }) {
         }
 
         <button type="submit" class="btn btn-green btn-xl btn-block" ${pendingBusy ? "disabled" : ""}>
-          GISSA! 🎯
+          SKICKA GISSNING! 🎯
         </button>
       </form>
 

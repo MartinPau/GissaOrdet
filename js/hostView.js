@@ -342,6 +342,66 @@ function renderWordSelectionPhase({ state }) {
   `;
 }
 
+const BAR_COLORS = [
+  "linear-gradient(90deg, #38bdf8 0%, #0ea5e9 100%)",
+  "linear-gradient(90deg, #fb7185 0%, #f43f5e 100%)",
+  "linear-gradient(90deg, #4ade80 0%, #16a34a 100%)",
+  "linear-gradient(90deg, #facc15 0%, #eab308 100%)",
+  "linear-gradient(90deg, #c084fc 0%, #9333ea 100%)",
+  "linear-gradient(90deg, #fb923c 0%, #ea580c 100%)"
+];
+
+export function renderScoreBarChartHtml(players, { highlightPlayerId = null, large = false } = {}) {
+  const colorById = new Map();
+  players.forEach((p, idx) => {
+    colorById.set(p.id, BAR_COLORS[idx % BAR_COLORS.length]);
+  });
+
+  const sorted = [...players].sort((a, b) => b.score - a.score);
+  const highest = Math.max(0, ...sorted.map((p) => p.score));
+  const scaleMax = Math.max(6, Math.ceil(highest / 3) * 3);
+
+  const rowsHtml = sorted
+    .map((p) => {
+      const pct = Math.min(100, (Math.max(0, p.score) / scaleMax) * 100);
+      const isLeader = highest > 0 && p.score === highest;
+      const isActive = highlightPlayerId && p.id === highlightPlayerId;
+      const barBg = colorById.get(p.id) || BAR_COLORS[0];
+
+      return `
+        <div class="score-bar-row ${isActive ? "is-questioner" : ""} ${isLeader ? "is-leader" : ""}">
+          <div class="score-bar-meta">
+            ${renderAvatarHtml(p, large ? "avatar-md" : "avatar-sm")}
+            <span class="score-bar-name">${isLeader ? "👑 " : ""}${esc(p.name)}</span>
+          </div>
+          <div class="score-bar-track" aria-label="${esc(p.name)}: ${p.score} poäng">
+            <div class="score-bar-grid">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="score-bar-fill" style="width:${pct.toFixed(1)}%; background:${barBg}"></div>
+          </div>
+          <strong class="score-bar-value">${p.score} p</strong>
+        </div>
+      `;
+    })
+    .join("");
+
+  return `
+    <div class="score-chart ${large ? "is-large" : ""}" role="img" aria-label="Poänggraf">
+      ${rowsHtml}
+      <div class="score-bar-axis">
+        <span></span>
+        <div class="score-bar-ticks">
+          <span>0</span>
+          <span>${Math.round(scaleMax / 2)}</span>
+          <span>${scaleMax} p</span>
+        </div>
+        <span></span>
+      </div>
+    </div>
+  `;
+}
+
 function renderArenaPhase({ state, isAnalyzing, animateNewest }) {
   const turn = state.turn;
   const questioner = state.players.find((p) => p.id === turn.questionerId);
@@ -354,8 +414,6 @@ function renderArenaPhase({ state, isAnalyzing, animateNewest }) {
   const starsHtml = [1, 2, 3]
     .map((s) => `<span class="stage-star ${s === turn.stage ? "is-now" : s < turn.stage ? "is-used" : ""}">⭐</span>`)
     .join("");
-
-  const sortedPlayers = [...state.players].sort((a, b) => b.score - a.score);
 
   return `
     <div class="arena-simple-layout">
@@ -405,23 +463,10 @@ function renderArenaPhase({ state, isAnalyzing, animateNewest }) {
           ${renderSimpleTurnActionBox(state, questioner, isAnalyzing)}
         </div>
 
-        <!-- Kompakt och glad poängtavla -->
+        <!-- Tydlig poänggraf (stapeldiagram) -->
         <div class="glass-card scoreboard-card">
-          <div class="scoreboard-title">🏆 Poäng</div>
-          <div class="scoreboard-list">
-            ${sortedPlayers
-              .map(
-                (p, idx) => `
-                <div class="score-row ${p.id === turn.questionerId ? "is-questioner" : ""}">
-                  <span class="score-rank">${idx === 0 ? "👑" : idx + 1}</span>
-                  ${renderAvatarHtml(p, "avatar-sm")}
-                  <span class="score-name">${esc(p.name)}</span>
-                  <strong class="score-pts">${p.score} p</strong>
-                </div>
-              `
-              )
-              .join("")}
-          </div>
+          <div class="scoreboard-title">📊 Poänggraf</div>
+          ${renderScoreBarChartHtml(state.players, { highlightPlayerId: turn.questionerId })}
         </div>
       </aside>
     </div>
@@ -586,26 +631,14 @@ function renderSimpleTurnActionBox(state, questioner, isAnalyzing) {
 }
 
 function renderRoundSummaryPhase({ state }) {
-  const sorted = [...state.players].sort((a, b) => b.score - a.score);
   return `
     <div class="centered-stage-card glass-card pop-in">
       <div class="round-pill-lg gold">🔥 DAGS FÖR RUNDA 2 · DUBBLA POÄNG!</div>
-      <h2>Ställningen hittills</h2>
+      <h2>📊 Ställningen hittills</h2>
       <p class="lead-text">Nu blir alla poäng <strong>dubbelt så stora</strong> – allt kan vända!</p>
 
-      <div class="standings-podium-list">
-        ${sorted
-          .map(
-            (p, i) => `
-            <div class="standing-card">
-              <span class="standing-pos">${i === 0 ? "👑" : `#${i + 1}`}</span>
-              ${renderAvatarHtml(p, "avatar-md")}
-              <span class="standing-name">${esc(p.name)}</span>
-              <strong class="standing-score">${p.score} p</strong>
-            </div>
-          `
-          )
-          .join("")}
+      <div class="summary-chart-wrap">
+        ${renderScoreBarChartHtml(state.players, { large: true })}
       </div>
 
       <button class="btn btn-green btn-xxl" data-action="start-next-round">
@@ -633,19 +666,8 @@ function renderGameOverPhase({ state }) {
           : "<h2>Bra spelat!</h2>"
       }
 
-      <div class="standings-podium-list">
-        ${sorted
-          .map(
-            (p, i) => `
-            <div class="standing-card ${i === 0 ? "is-winner" : ""}">
-              <span class="standing-pos">${i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : `#${i + 1}`}</span>
-              ${renderAvatarHtml(p, "avatar-md")}
-              <span class="standing-name">${esc(p.name)}</span>
-              <strong class="standing-score">${p.score} p</strong>
-            </div>
-          `
-          )
-          .join("")}
+      <div class="summary-chart-wrap">
+        ${renderScoreBarChartHtml(state.players, { large: true })}
       </div>
 
       <div class="gameover-actions">
