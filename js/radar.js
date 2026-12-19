@@ -1,10 +1,9 @@
 /**
- * Interaktiv SVG-associationsgraf med stort frågetecken (?) i mitten.
+ * Färgglad, lekfull och animerad SVG-associationsgraf med stort frågetecken (?) i mitten!
  *
- * - Avstånd från ? visar den totala numeriska associationen (0 % längst ut, >=90 % nära ?).
- * - Färgen på BÅDE noden och sträcket är en steglös RGB-gradient (Röd = Semantisk, Grön = Samförekomst,
- *   Blå = Relationell, Lika mycket av alla tre = Vit).
- * - Inga individuella delprocent visas numeriskt – färgen är den enda ledtråden till associationstypen!
+ * - Visar ALLA inskickade ord (<90 % såväl som >=90 %) live runt frågetecknet!
+ * - Använder gyllene vinkeln (137.5°) så att många ord får plats runt ? utan att krocka.
+ * - Både bubblan och strålen in till ? färgas i ordets steglösa RGB-färg (Röd/Grön/Blå/Vit).
  */
 
 import { similarityToRadialFraction } from "./color.js";
@@ -17,35 +16,34 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-const STAGE_ANGLES_DEG = [-60, 55, 175, -125, 0, 115, -160, 25];
-
 export function renderAssociationRadarSvg({
   clues = [],
   threshold = 90,
   revealedWord = null,
-  centerSubtitle = "GÖMT ORD",
-  isAnalyzing = false
+  centerSubtitle = "HEMLIGT ORD",
+  isAnalyzing = false,
+  animateNewest = true
 } = {}) {
   const size = 760;
   const cx = size / 2;
   const cy = size / 2;
-  const coreRadius = 66;
-  const maxOrbitRadius = 318;
+  const coreRadius = 72;
+  const maxOrbitRadius = 320;
 
   const fracToRadius = (frac) =>
     coreRadius + frac * (maxOrbitRadius - coreRadius);
 
   const ring90R = fracToRadius(similarityToRadialFraction(threshold, threshold));
-  const ring75R = fracToRadius(similarityToRadialFraction(75, threshold));
-  const ring50R = fracToRadius(similarityToRadialFraction(50, threshold));
-  const ring25R = fracToRadius(similarityToRadialFraction(25, threshold));
+  const ring60R = fracToRadius(similarityToRadialFraction(60, threshold));
+  const ring30R = fracToRadius(similarityToRadialFraction(30, threshold));
   const ring0R = fracToRadius(similarityToRadialFraction(0, threshold));
 
+  // Gyllene vinkeln (~137.5°) sprider automatiskt 1..15+ bubblor jämnt runt hela cirkeln!
   const nodes = clues.map((clue, idx) => {
     const angleDeg =
       clue.angleDeg !== undefined
         ? clue.angleDeg
-        : STAGE_ANGLES_DEG[idx % STAGE_ANGLES_DEG.length];
+        : -75 + idx * 137.508;
     const rad = (angleDeg * Math.PI) / 180;
     const frac = similarityToRadialFraction(clue.similarity, threshold);
     const distR = fracToRadius(frac);
@@ -55,84 +53,101 @@ export function renderAssociationRadarSvg({
     const x0 = cx + Math.cos(rad) * coreRadius;
     const y0 = cy + Math.sin(rad) * coreRadius;
 
+    const isGoal =
+      clue.passedThreshold !== undefined
+        ? Boolean(clue.passedThreshold)
+        : Number(clue.similarity) >= threshold;
+
     return {
       ...clue,
       idx,
+      isGoal,
+      isNewest: animateNewest && idx === clues.length - 1,
       x,
       y,
       x0,
       y0,
       distR,
-      hex: clue.color?.hex || "#94a3b8",
+      hex: clue.color?.hex || "#ffffff",
       textColor: clue.color?.textColor || "#ffffff"
     };
   });
 
   const defsMarkup = `
     <defs>
-      <radialGradient id="radarBgGrad" cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stop-color="#172038" stop-opacity="0.95"/>
-        <stop offset="55%" stop-color="#0d1324" stop-opacity="0.88"/>
-        <stop offset="100%" stop-color="#070a14" stop-opacity="0.96"/>
+      <radialGradient id="radarPlayBg" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#3b2178" stop-opacity="0.92"/>
+        <stop offset="55%" stop-color="#221a52" stop-opacity="0.92"/>
+        <stop offset="100%" stop-color="#17133a" stop-opacity="0.96"/>
       </radialGradient>
-      <radialGradient id="coreCircleGrad" cx="35%" cy="30%" r="70%">
-        <stop offset="0%" stop-color="${revealedWord ? "#233863" : "#1e2946"}"/>
-        <stop offset="100%" stop-color="#0b1020"/>
+      <radialGradient id="coreCandyGrad" cx="35%" cy="28%" r="72%">
+        <stop offset="0%" stop-color="${revealedWord ? "#34d399" : "#a855f7"}"/>
+        <stop offset="55%" stop-color="${revealedWord ? "#059669" : "#6d28d9"}"/>
+        <stop offset="100%" stop-color="${revealedWord ? "#065f46" : "#4c1d95"}"/>
       </radialGradient>
-      <filter id="neonGlow" x="-40%" y="-40%" width="180%" height="180%">
-        <feGaussianBlur stdDeviation="5.5" result="blur"/>
+      <filter id="neonGlow" x="-45%" y="-45%" width="190%" height="190%">
+        <feGaussianBlur stdDeviation="6" result="blur"/>
         <feMerge>
           <feMergeNode in="blur"/>
           <feMergeNode in="SourceGraphic"/>
         </feMerge>
       </filter>
-      <filter id="softShadow" x="-30%" y="-30%" width="160%" height="160%">
-        <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000000" flood-opacity="0.55"/>
+      <filter id="candyShadow" x="-30%" y="-30%" width="160%" height="160%">
+        <feDropShadow dx="0" dy="7" stdDeviation="6" flood-color="#090520" flood-opacity="0.55"/>
       </filter>
     </defs>
   `;
 
   const ringsMarkup = `
-    <circle cx="${cx}" cy="${cy}" r="${maxOrbitRadius + 24}" fill="url(#radarBgGrad)" stroke="rgba(148,163,184,0.14)" stroke-width="1.5"/>
+    <!-- Stora runda spelplanen -->
+    <circle cx="${cx}" cy="${cy}" r="${maxOrbitRadius + 24}"
+      fill="url(#radarPlayBg)"
+      stroke="rgba(255, 255, 255, 0.24)"
+      stroke-width="3"/>
 
-    <circle cx="${cx}" cy="${cy}" r="${ring0R.toFixed(1)}" fill="none" stroke="rgba(148,163,184,0.13)" stroke-width="1"/>
-    <text x="${cx}" y="${(cy - ring0R + 15).toFixed(1)}" text-anchor="middle" class="radar-ring-label">0 %</text>
+    <!-- Yttre ringar: 0 %, 30 %, 60 % -->
+    <circle cx="${cx}" cy="${cy}" r="${ring0R.toFixed(1)}" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+    <text x="${cx}" y="${(cy - ring0R + 16).toFixed(1)}" text-anchor="middle" class="radar-ring-label">ISKALLT · 0 %</text>
 
-    <circle cx="${cx}" cy="${cy}" r="${ring25R.toFixed(1)}" fill="none" stroke="rgba(148,163,184,0.11)" stroke-width="1" stroke-dasharray="3 6"/>
-    <text x="${cx}" y="${(cy - ring25R + 14).toFixed(1)}" text-anchor="middle" class="radar-ring-label">25 %</text>
+    <circle cx="${cx}" cy="${cy}" r="${ring30R.toFixed(1)}" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" stroke-dasharray="6 8"/>
+    <text x="${cx}" y="${(cy - ring30R + 15).toFixed(1)}" text-anchor="middle" class="radar-ring-label">30 %</text>
 
-    <circle cx="${cx}" cy="${cy}" r="${ring50R.toFixed(1)}" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="1" stroke-dasharray="4 6"/>
-    <text x="${cx}" y="${(cy - ring50R + 14).toFixed(1)}" text-anchor="middle" class="radar-ring-label">50 %</text>
+    <circle cx="${cx}" cy="${cy}" r="${ring60R.toFixed(1)}" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="1.5" stroke-dasharray="6 7"/>
+    <text x="${cx}" y="${(cy - ring60R + 15).toFixed(1)}" text-anchor="middle" class="radar-ring-label">VARMT · 60 %</text>
 
-    <circle cx="${cx}" cy="${cy}" r="${ring75R.toFixed(1)}" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="1" stroke-dasharray="4 5"/>
-    <text x="${cx}" y="${(cy - ring75R + 14).toFixed(1)}" text-anchor="middle" class="radar-ring-label">75 %</text>
-
+    <!-- Gyllene 90 %-målzonen! -->
     <circle cx="${cx}" cy="${cy}" r="${ring90R.toFixed(1)}"
-      fill="rgba(250, 204, 21, 0.035)"
-      stroke="rgba(250, 204, 21, 0.62)"
-      stroke-width="2"
-      stroke-dasharray="7 5"/>
-    <g transform="translate(${cx}, ${(cy - ring90R - 10).toFixed(1)})">
-      <rect x="-44" y="-11" width="88" height="19" rx="9.5" fill="#171f36" stroke="rgba(250,204,21,0.65)" stroke-width="1.2"/>
-      <text x="0" y="3" text-anchor="middle" class="radar-threshold-pill">GRÄNS ${threshold} %</text>
+      fill="rgba(253, 224, 71, 0.09)"
+      stroke="#fde047"
+      stroke-width="3.2"
+      stroke-dasharray="9 6"
+      class="goal-ring-breathe"/>
+    <g transform="translate(${cx}, ${(cy - ring90R - 11).toFixed(1)})">
+      <rect x="-56" y="-13" width="112" height="24" rx="12" fill="#facc15" filter="url(#candyShadow)"/>
+      <text x="0" y="3" text-anchor="middle" class="radar-threshold-pill">⭐ GRÄNS ${threshold} %</text>
     </g>
   `;
 
   const linesMarkup = nodes
     .map((node) => {
-      const opacity = node.isGhost ? 0.45 : 0.96;
-      const strokeW = node.isGhost ? 2.2 : 4.6;
-      const dash = node.isGhost ? `stroke-dasharray="5 5"` : "";
+      const strokeW = node.isGoal ? 6 : 4;
       return `
-        <g class="radar-beam-group" opacity="${opacity}">
+        <g class="radar-beam-group">
+          <!-- Mjuk glöd runt linjen -->
           <line x1="${node.x0.toFixed(1)}" y1="${node.y0.toFixed(1)}"
                 x2="${node.x.toFixed(1)}" y2="${node.y.toFixed(1)}"
-                stroke="${node.hex}" stroke-width="${strokeW + 6}" stroke-linecap="round"
-                opacity="0.3" filter="url(#neonGlow)"/>
+                stroke="${node.hex}" stroke-width="${strokeW + 7}" stroke-linecap="round"
+                opacity="0.32" filter="url(#neonGlow)"/>
+          <!-- Huvudstrålen i ordets RGB-färg -->
           <line x1="${node.x0.toFixed(1)}" y1="${node.y0.toFixed(1)}"
                 x2="${node.x.toFixed(1)}" y2="${node.y.toFixed(1)}"
-                stroke="${node.hex}" stroke-width="${strokeW}" stroke-linecap="round" ${dash}/>
-          <circle cx="${node.x0.toFixed(1)}" cy="${node.y0.toFixed(1)}" r="${node.isGhost ? 3.5 : 5.5}" fill="${node.hex}" filter="url(#neonGlow)"/>
+                stroke="${node.hex}" stroke-width="${strokeW}" stroke-linecap="round"/>
+          <!-- Animerad gnista längs linjen -->
+          <line x1="${node.x.toFixed(1)}" y1="${node.y.toFixed(1)}"
+                x2="${node.x0.toFixed(1)}" y2="${node.y0.toFixed(1)}"
+                stroke="#ffffff" stroke-opacity="0.65" stroke-width="2"
+                stroke-dasharray="6 22" stroke-linecap="round" class="beam-sparkle-flow"/>
+          <circle cx="${node.x0.toFixed(1)}" cy="${node.y0.toFixed(1)}" r="${node.isGoal ? 6.5 : 4.5}" fill="${node.hex}"/>
         </g>
       `;
     })
@@ -141,29 +156,43 @@ export function renderAssociationRadarSvg({
   const bubblesMarkup = nodes
     .map((node) => {
       const wordText = escapeHtml(node.clueWord);
-      const pctText = `${Number(node.similarity).toFixed(1)} %`;
-      const stageTag = escapeHtml(
-        node.labelPrefix || (node.stage ? `STEG ${node.stage}` : "NOD")
-      );
-      const bubbleR = node.isGhost ? 31 : 45;
-      const fontSize = wordText.length > 11 ? 12.5 : wordText.length > 8 ? 14 : 16;
+      const pctText = `${Math.round(Number(node.similarity))} %`;
+      const bubbleR = node.isGoal ? 47 : 40;
+      const fontSize = wordText.length > 10 ? 12.5 : wordText.length > 7 ? 14.5 : 16.5;
+      const animClass = node.isNewest ? "node-pop-new" : "";
+
+      const starBadge = node.isGoal
+        ? `
+          <g transform="translate(0, ${-bubbleR - 4})">
+            <rect x="-24" y="-11" width="48" height="20" rx="10" fill="#fde047" stroke="#ffffff" stroke-width="1.5"/>
+            <text x="0" y="3" text-anchor="middle" fill="#1e1b4b" font-size="10.5" font-weight="900">⭐ MÅL!</text>
+          </g>
+        `
+        : "";
 
       return `
-        <g class="radar-bubble-node ${node.isGhost ? "is-ghost" : ""}"
-           transform="translate(${node.x.toFixed(1)}, ${node.y.toFixed(1)})">
-          <title>${wordText} (${pctText})</title>
-          <!-- Yttre färgad halo -->
-          <circle r="${bubbleR + 8}" fill="${node.hex}" opacity="${node.isGhost ? 0.16 : 0.3}" filter="url(#neonGlow)"/>
-          <!-- Fylld RGB-nod så att t.ex. Vit (#ffffff), Röd, Grön, Blå och alla mellantoner syns tydligt! -->
-          <circle r="${bubbleR}" fill="${node.hex}" fill-opacity="${node.isGhost ? 0.55 : 0.88}" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2" filter="url(#softShadow)"/>
+        <g class="radar-bubble-node" transform="translate(${node.x.toFixed(1)}, ${node.y.toFixed(1)})">
+          <g class="${animClass}">
+            <title>${wordText} (${pctText})</title>
+            <!-- Färgglad halo -->
+            <circle r="${bubbleR + 8}" fill="${node.hex}" opacity="${node.isGoal ? 0.36 : 0.22}" filter="url(#neonGlow)"/>
+            <!-- Rund godisbubbla i RGB-färgen -->
+            <circle r="${bubbleR}"
+              fill="${node.hex}"
+              stroke="${node.isGoal ? "#fde047" : "#ffffff"}"
+              stroke-width="${node.isGoal ? 3.8 : 2.5}"
+              filter="url(#candyShadow)"/>
+            <!-- Liten glansreflex uppe till vänster på bubblan -->
+            <ellipse cx="${(-bubbleR * 0.28).toFixed(1)}" cy="${(-bubbleR * 0.36).toFixed(1)}"
+              rx="${(bubbleR * 0.36).toFixed(1)}" ry="${(bubbleR * 0.17).toFixed(1)}"
+              transform="rotate(-24)"
+              fill="#ffffff" opacity="0.32"/>
 
-          <!-- Steg-etikett ovanpå noden -->
-          <rect x="-30" y="${-bubbleR - 12}" width="60" height="17" rx="8.5" fill="#0b1020" stroke="${node.hex}" stroke-width="1.5"/>
-          <text x="0" y="${-bubbleR}" text-anchor="middle" fill="#f8fafc" font-size="9.5" font-weight="700" letter-spacing="0.06em">${stageTag}</text>
+            ${starBadge}
 
-          <!-- Ledtrådsordet & total procent (inga delprocent!) -->
-          <text x="0" y="-2" text-anchor="middle" fill="${node.textColor}" font-size="${fontSize}" font-weight="900">${wordText}</text>
-          <text x="0" y="17" text-anchor="middle" fill="${node.textColor}" opacity="0.92" font-size="12.5" font-weight="800">${pctText}</text>
+            <text x="0" y="-2" text-anchor="middle" fill="${node.textColor}" font-size="${fontSize}" font-weight="900">${wordText}</text>
+            <text x="0" y="17" text-anchor="middle" fill="${node.textColor}" opacity="0.92" font-size="13.5" font-weight="800">${pctText}</text>
+          </g>
         </g>
       `;
     })
@@ -171,7 +200,7 @@ export function renderAssociationRadarSvg({
 
   const displayWord = revealedWord ? escapeHtml(revealedWord.toUpperCase()) : "?";
   const centerWordSize = !revealedWord
-    ? 64
+    ? 68
     : displayWord.length > 10
       ? 16
       : displayWord.length > 7
@@ -179,38 +208,41 @@ export function renderAssociationRadarSvg({
         : 25;
 
   const analyzingRing = isAnalyzing
-    ? `<circle cx="${cx}" cy="${cy}" r="${coreRadius + 12}" fill="none" stroke="#38bdf8" stroke-width="3" stroke-dasharray="18 14" class="radar-spin-ring"/>`
+    ? `<circle cx="${cx}" cy="${cy}" r="${coreRadius + 14}" fill="none" stroke="#fde047" stroke-width="4.5" stroke-dasharray="16 14" stroke-linecap="round" class="radar-spin-ring"/>`
     : "";
 
   const centerCoreMarkup = `
     <g class="radar-center-core">
       ${analyzingRing}
-      <circle cx="${cx}" cy="${cy}" r="${coreRadius + 6}"
-        fill="none"
-        stroke="${revealedWord ? "rgba(52, 211, 153, 0.5)" : "rgba(248, 250, 252, 0.18)"}"
-        stroke-width="2"/>
-      <circle cx="${cx}" cy="${cy}" r="${coreRadius}"
-        fill="url(#coreCircleGrad)"
-        stroke="${revealedWord ? "#34d399" : "#e2e8f0"}"
-        stroke-width="3.2"
-        filter="url(#softShadow)"/>
-      <text x="${cx}" y="${revealedWord ? cy + 2 : cy + 16}"
-        text-anchor="middle"
-        fill="#ffffff"
-        font-size="${centerWordSize}"
-        font-weight="900"
-        letter-spacing="${revealedWord ? "0.05em" : "0"}">${displayWord}</text>
-      <text x="${cx}" y="${cy + 42}"
-        text-anchor="middle"
-        fill="rgba(203, 213, 225, 0.78)"
-        font-size="9.5"
-        font-weight="700"
-        letter-spacing="0.14em">${escapeHtml(centerSubtitle)}</text>
+      <g class="center-q-bob">
+        <circle cx="${cx}" cy="${cy}" r="${coreRadius + 8}"
+          fill="none"
+          stroke="${revealedWord ? "rgba(52, 211, 153, 0.55)" : "rgba(253, 224, 71, 0.4)"}"
+          stroke-width="3"/>
+        <circle cx="${cx}" cy="${cy}" r="${coreRadius}"
+          fill="url(#coreCandyGrad)"
+          stroke="${revealedWord ? "#6ee7b7" : "#fde047"}"
+          stroke-width="4.5"
+          filter="url(#candyShadow)"/>
+        <ellipse cx="${cx - 18}" cy="${cy - 26}" rx="22" ry="10" transform="rotate(-22 ${cx - 18} ${cy - 26})" fill="#ffffff" opacity="0.22"/>
+        <text x="${cx}" y="${revealedWord ? cy + 3 : cy + 19}"
+          text-anchor="middle"
+          fill="#ffffff"
+          font-size="${centerWordSize}"
+          font-weight="900"
+          class="radar-q-title">${displayWord}</text>
+        <text x="${cx}" y="${cy + 45}"
+          text-anchor="middle"
+          fill="rgba(255, 255, 255, 0.9)"
+          font-size="10.5"
+          font-weight="800"
+          letter-spacing="0.08em">${escapeHtml(centerSubtitle)}</text>
+      </g>
     </g>
   `;
 
   return `
-    <svg class="association-radar-svg" viewBox="0 0 ${size} ${size}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Associationsgraf runt det gömda ordet">
+    <svg class="association-radar-svg" viewBox="0 0 ${size} ${size}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Spelplan med frågetecknet i mitten">
       ${defsMarkup}
       ${ringsMarkup}
       ${linesMarkup}
@@ -221,38 +253,26 @@ export function renderAssociationRadarSvg({
 }
 
 /**
- * Visar enbart vad RGB-axlarna och vit färg betyder – inga siffror avslöjas per ord.
+ * Barnvänlig, busenkel färgnyckel med glada ikoner (inga siffror avslöjas!).
  */
 export function renderColorLegendHtml() {
   return `
-    <div class="rgb-legend-bar" aria-label="Färgnyckel för RGB-skalan">
-      <div class="rgb-legend-item">
+    <div class="rgb-legend-bar" aria-label="Vad färgerna betyder">
+      <div class="rgb-pill pill-red">
         <span class="rgb-dot dot-red"></span>
-        <div>
-          <strong>Röd · Semantisk</strong>
-          <small>Definition &amp; motsats</small>
-        </div>
+        <span><strong>Röd:</strong> Liknande (eller tvärtom!)</span>
       </div>
-      <div class="rgb-legend-item">
+      <div class="rgb-pill pill-green">
         <span class="rgb-dot dot-green"></span>
-        <div>
-          <strong>Grön · Samförekomst</strong>
-          <small>Vardag &amp; kontext</small>
-        </div>
+        <span><strong>Grön:</strong> Hör ihop i vardagen</span>
       </div>
-      <div class="rgb-legend-item">
+      <div class="rgb-pill pill-blue">
         <span class="rgb-dot dot-blue"></span>
-        <div>
-          <strong>Blå · Relationell</strong>
-          <small>Kategori &amp; del–helhet</small>
-        </div>
+        <span><strong>Blå:</strong> En sort eller del av något</span>
       </div>
-      <div class="rgb-legend-item">
-        <span class="rgb-dot" style="background:#ffffff; box-shadow:0 0 10px #ffffff"></span>
-        <div>
-          <strong>Vit · Lika av alla tre</strong>
-          <small>Blandas steglöst i RGB</small>
-        </div>
+      <div class="rgb-pill pill-white">
+        <span class="rgb-dot dot-white"></span>
+        <span><strong>Vit:</strong> Lite av allt!</span>
       </div>
     </div>
   `;

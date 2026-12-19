@@ -60,6 +60,21 @@ import {
   generateEmojiAvatar
 } from "./camera.js";
 import { sound } from "./sound.js";
+import { launchConfetti } from "./confetti.js";
+
+// Färgglad feedback: konfetti när en ledtråd når målet och när någon gissar rätt!
+{
+  const origLocked = sound.playClueLocked.bind(sound);
+  const origSolve = sound.playCorrectSolve.bind(sound);
+  sound.playClueLocked = () => {
+    origLocked();
+    launchConfetti(35);
+  };
+  sound.playCorrectSolve = () => {
+    origSolve();
+    launchConfetti(120);
+  };
+}
 
 const STORAGE_KEYS = {
   HOST_ROOM: "gissaordet_host_room_code",
@@ -659,6 +674,8 @@ async function bootHostApp(initialApiKey) {
   let isAnalyzing = false;
   let botBusy = false;
   let hostError = null;
+  let showSettings = false;
+  let lastNodeCount = 0;
   let resolvingTimeout = false;
 
   const transport = new HostTransport(roomCode, {
@@ -676,6 +693,11 @@ async function bootHostApp(initialApiKey) {
   });
 
   function renderHost() {
+    // Animera bara den nyaste bubblan när en ny nod faktiskt har tillkommit (inte vid varje omritning)
+    const nodeCount = (state.turn?.allClues?.length || 0) + state.sandboxFeed.length;
+    const animateNewest = nodeCount > lastNodeCount;
+    lastNodeCount = nodeCount;
+
     const html = renderHostScreen({
       state,
       joinUrl: getJoinUrl(),
@@ -685,7 +707,9 @@ async function bootHostApp(initialApiKey) {
       networkStatusText,
       isAnalyzing,
       muted: sound.muted,
-      hostError
+      hostError,
+      showSettings,
+      animateNewest
     });
     renderPreservingInputs(appEl, html);
   }
@@ -945,7 +969,7 @@ async function bootHostApp(initialApiKey) {
             transport.sendToPlayer(playerId, {
               type: "CLUE_ACK",
               level: "error",
-              text: `"${evalRes.clueWord}" fick ${evalRes.similarity.toFixed(1)} % (krävs ${state.settings.threshold} %). Försök komma närmare!`
+              text: `"${evalRes.clueWord}" fick ${Math.round(evalRes.similarity)} % – ordet syns nu på skärmen! Ge ett till som når ${state.settings.threshold} %.`
             });
           }
 
@@ -1020,6 +1044,11 @@ async function bootHostApp(initialApiKey) {
       case "open-solo-mode":
         window.history.replaceState({}, "", "?mode=solo");
         bootSoloApp(apiKey);
+        break;
+
+      case "toggle-settings":
+        showSettings = !showSettings;
+        renderHost();
         break;
 
       case "toggle-mute":
@@ -1117,6 +1146,7 @@ async function bootHostApp(initialApiKey) {
 
       case "next-turn":
         advanceAfterTurnReveal(state);
+        if (state.phase === PHASES.GAME_OVER) launchConfetti(160);
         renderHost();
         syncAllPlayers();
         break;

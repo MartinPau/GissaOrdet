@@ -149,7 +149,7 @@ test("Komplett 2-rundors spelcykel med 90%-gräns, Polletter, poäng & sekretess
   const qId = state.turn.questionerId;
   const guessers = ["p1", "p2", "p3"].filter((id) => id !== qId);
 
-  // Försök #1 under 90 % -> stannar i CLUE_STAGE och förblir hemligt för gissare
+  // Försök #1 under 90 % -> stannar i CLUE_STAGE men visas NU live för ALLA spelare!
   const sub90 = applyEvaluatedClueAttempt(state, {
     valid: true,
     clueWord: "metall",
@@ -162,11 +162,13 @@ test("Komplett 2-rundors spelcykel med 90%-gräns, Polletter, poäng & sekretess
 
   const guesserView = buildPlayerViewState(state, guessers[0]);
   assert.equal(guesserView.turn.hiddenWord, null, "Gissare får ALDRIG se det gömda ordet under spel");
-  assert.equal(guesserView.turn.myAttempts.length, 0, "Gissare får inte se underkända <90%-försök");
+  assert.equal(guesserView.turn.allClues.length, 1, "Gissare ska se även <90%-ledtrådar live");
+  assert.equal(guesserView.turn.allClues[0].clueWord, "metall");
+  assert.equal(guesserView.turn.allClues[0].passedThreshold, false);
 
   const questionerView = buildPlayerViewState(state, qId);
   assert.equal(questionerView.turn.hiddenWord, state.turn.hiddenWord);
-  assert.equal(questionerView.turn.myAttempts.length, 1);
+  assert.equal(questionerView.turn.allClues.length, 1);
 
   // Försök #2 når 91.8 % -> låser in direkt och byter till GUESS_STAGE
   const hit90 = applyEvaluatedClueAttempt(state, {
@@ -261,7 +263,7 @@ test("Krypterat valv nekar fel lösenord och renderar lås- och 1-spelarvyer", a
   await assert.rejects(() => unlockVaultWithPassword(""));
 
   const gateHtml = renderPasswordGateScreen({});
-  assert.ok(gateHtml.includes("Lås upp spelet"));
+  assert.ok(gateHtml.includes("Öppna spelet"));
 
   const soloHtml = renderSoloScreen({
     tab: "GUESSER",
@@ -294,8 +296,8 @@ test("Krypterat valv nekar fel lösenord och renderar lås- och 1-spelarvyer", a
     },
     lab: { targetWord: "krona", items: [] }
   });
-  assert.ok(soloHtml.includes("1 SPELARE"));
-  assert.ok(soloHtml.includes("Gissa Ordet (mot AI)"));
+  assert.ok(soloHtml.includes("GISSA ORDET!"));
+  assert.ok(soloHtml.includes("Gissa Ordet"));
 });
 
 test("1 ansluten mobil får synkad AI-motståndare, lätta paket (<1.5 KB) och inga läckta delprocent", () => {
